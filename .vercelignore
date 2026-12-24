@@ -1,0 +1,8 @@
+# Local data dumps & docs that must never be uploaded to Vercel runtime bundles
+firebase-export-*.json
+.env*.local
+.git
+node_modules
+.next
+PRODUCT-REQUIREMENTS.md
+tsconfig.tsbuildinfo
