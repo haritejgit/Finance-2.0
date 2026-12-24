@@ -69,6 +69,15 @@
       ]
     },
     {
+      "collectionGroup": "nestedStagingTransactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "exported", "order": "ASCENDING" },
+        { "fieldPath": "date", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "villages",
       "queryScope": "COLLECTION",
       "fields": [
