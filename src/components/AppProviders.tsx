@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { translate, type Language, type TranslationKey } from "@/lib/i18n/translations";
 import type { CashFlowRadarResult } from "@/lib/domain/analytics";
 import type {
@@ -14,6 +14,11 @@ import type {
   WalletsSummary,
 } from "@/lib/domain/types";
 import { apiFetch } from "@/lib/client/api";
+import {
+  loadPendingCollections,
+  savePendingCollections,
+  type PendingCollectionEntry,
+} from "@/lib/client/offlineQueue";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -83,6 +88,15 @@ interface AppContextValue {
   authChecked: boolean;
   workspaceLoading: boolean;
   workspaceError: string | null;
+  isOnline: boolean;
+  lastUpdatedAt: number | null;
+  summaryRefreshTick: number;
+  bumpSummaryRefresh: () => void;
+  pendingPayments: PendingCollectionEntry[];
+  syncingPending: boolean;
+  queuePendingPayment: (entry: Omit<PendingCollectionEntry, "id" | "queuedAt">) => void;
+  removePendingPayment: (id: string) => void;
+  syncPendingPayments: () => Promise<void>;
   refreshWorkspace: () => Promise<WorkspaceData | null>;
   clearWorkspace: () => void;
   toast: (message: string, tone?: "success" | "error" | "info") => void;
@@ -97,13 +111,36 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const [authChecked, setAuthChecked] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
+  const [pendingPayments, setPendingPayments] = useState<PendingCollectionEntry[]>([]);
+  const [syncingPending, setSyncingPending] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const workspaceAbortRef = useRef<AbortController | null>(null);
+  const syncInFlightRef = useRef(false);
 
   // Register PWA service worker safely
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
+  }, []);
+
+  // Track online/offline state and persisted offline payment queue
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOnline(navigator.onLine);
+    setPendingPayments(loadPendingCollections());
+
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
   }, []);
 
   // Load persisted language & theme
@@ -159,30 +196,49 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3400);
+    }, 3600);
+  }, []);
+
+  const bumpSummaryRefresh = useCallback(() => {
+    setSummaryRefreshTick((n) => n + 1);
   }, []);
 
   const clearWorkspace = useCallback(() => {
+    workspaceAbortRef.current?.abort();
     setWorkspace(null);
     setWorkspaceError(null);
+    setLastUpdatedAt(null);
     setAuthChecked(true);
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
+    workspaceAbortRef.current?.abort();
+    const controller = new AbortController();
+    workspaceAbortRef.current = controller;
+
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const data = await apiFetch<WorkspaceData>("/api/workspace");
+      const data = await apiFetch<WorkspaceData>("/api/workspace", {
+        signal: controller.signal,
+        timeoutMs: 20_000,
+      });
       setWorkspace(data);
+      setLastUpdatedAt(Date.now());
+      setSummaryRefreshTick((n) => n + 1);
       setAuthChecked(true);
       return data;
     } catch (err) {
+      if (err instanceof Error && err.message === "Request cancelled.") {
+        return null;
+      }
       const status = (err as { status?: number }).status;
       if (status === 401) {
         setWorkspace(null);
         setAuthChecked(true);
         return null;
       }
+      // Preserve last loaded workspace in memory on transient failure
       setWorkspaceError(err instanceof Error ? err.message : "Failed to load workspace.");
       setAuthChecked(true);
       return null;
@@ -191,9 +247,84 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const queuePendingPayment = useCallback((entry: Omit<PendingCollectionEntry, "id" | "queuedAt">) => {
+    setPendingPayments((prev) => {
+      if (prev.some((x) => x.idempotencyKey === entry.idempotencyKey)) return prev;
+      const next: PendingCollectionEntry[] = [
+        ...prev,
+        {
+          ...entry,
+          id: entry.idempotencyKey,
+          queuedAt: Date.now(),
+        },
+      ];
+      savePendingCollections(next);
+      return next;
+    });
+  }, []);
+
+  const removePendingPayment = useCallback((id: string) => {
+    setPendingPayments((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      savePendingCollections(next);
+      return next;
+    });
+  }, []);
+
+  const syncPendingPayments = useCallback(async () => {
+    if (syncInFlightRef.current || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+    const queue = loadPendingCollections();
+    if (queue.length === 0) return;
+
+    syncInFlightRef.current = true;
+    setSyncingPending(true);
+    let syncedCount = 0;
+    const remaining: PendingCollectionEntry[] = [];
+
+    for (const item of queue) {
+      try {
+        await apiFetch("/api/payments", {
+          method: "POST",
+          idempotencyKey: item.idempotencyKey,
+          body: JSON.stringify({
+            loanId: item.loanId,
+            customerId: item.customerId,
+            amount: item.amount,
+            date: item.date,
+            mode: item.mode,
+            notes: item.notes,
+          }),
+        });
+        syncedCount += 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Sync failed";
+        remaining.push({ ...item, lastError: msg });
+      }
+    }
+
+    savePendingCollections(remaining);
+    setPendingPayments(remaining);
+    syncInFlightRef.current = false;
+    setSyncingPending(false);
+
+    if (syncedCount > 0) {
+      toast(`Synced ${syncedCount} pending payment${syncedCount > 1 ? "s" : ""} safely.`, "success");
+      await refreshWorkspace();
+    } else if (remaining.length > 0) {
+      toast("Some queued payments could not sync yet. They remain preserved locally.", "error");
+    }
+  }, [refreshWorkspace, toast]);
+
   useEffect(() => {
     void refreshWorkspace();
   }, [refreshWorkspace]);
+
+  // Auto-sync queued payments when connectivity returns while authenticated
+  useEffect(() => {
+    if (isOnline && workspace && pendingPayments.length > 0) {
+      void syncPendingPayments();
+    }
+  }, [isOnline, workspace, pendingPayments.length, syncPendingPayments]);
 
   return (
     <AppContext.Provider
@@ -207,6 +338,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         authChecked,
         workspaceLoading,
         workspaceError,
+        isOnline,
+        lastUpdatedAt,
+        summaryRefreshTick,
+        bumpSummaryRefresh,
+        pendingPayments,
+        syncingPending,
+        queuePendingPayment,
+        removePendingPayment,
+        syncPendingPayments,
         refreshWorkspace,
         clearWorkspace,
         toast,

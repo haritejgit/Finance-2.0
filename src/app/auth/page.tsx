@@ -209,11 +209,11 @@ function AuthContent() {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className={inputClass}
-                    placeholder="••••••"
+                    placeholder="••••••••"
                   />
                 </Field>
                 <Button type="submit" variant="cash" className="w-full" disabled={submitting}>
@@ -257,12 +257,12 @@ function AuthContent() {
                       <input
                         type="password"
                         required
-                        minLength={tab === "register" ? 6 : 1}
+                        minLength={tab === "register" ? 8 : 1}
                         autoComplete={tab === "register" ? "new-password" : "current-password"}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         className={`${inputClass} pl-10`}
-                        placeholder="••••••"
+                        placeholder="••••••••"
                       />
                     </div>
                   </Field>

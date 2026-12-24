@@ -19,7 +19,9 @@ export default function GlobalError({
         </div>
         <h1 className="text-lg font-semibold">Something went wrong</h1>
         <p className="mt-2 text-sm text-[var(--text-muted)]">
-          {error.message || "An unexpected error occurred while loading this screen."}
+          {process.env.NODE_ENV === "production"
+            ? "An unexpected error occurred while loading this screen. Your saved records are safe."
+            : error.message || "An unexpected error occurred while loading this screen."}
         </p>
         <div className="mt-6 flex items-center justify-center gap-3">
           <button

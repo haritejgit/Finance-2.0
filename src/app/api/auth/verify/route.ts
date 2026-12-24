@@ -1,15 +1,27 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query } from "@/lib/server/db";
+import { hashToken } from "@/lib/server/auth";
 import { apiError, badRequest } from "@/lib/server/http";
+import { consumeRateLimit, getClientIpIdentifier } from "@/lib/server/rateLimit";
 
 const verifySchema = z.object({
-  token: z.string().trim().min(1, "Verification token is required."),
+  token: z.string().trim().min(1, "Verification token is required.").max(256),
 });
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIpIdentifier(req);
+    const limit = await consumeRateLimit(`verify:ip:${ip}`, 15, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Please wait a few minutes." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+      );
+    }
+
     const { token } = verifySchema.parse(await req.json());
+    const tokenHash = hashToken(token);
     const now = Date.now();
 
     const res = await query(
@@ -19,9 +31,10 @@ export async function POST(req: Request) {
            email_verify_expires_at = NULL,
            updated_at = $2
        WHERE email_verify_token = $1
-         AND (email_verify_expires_at IS NULL OR email_verify_expires_at > $2)
+         AND email_verify_expires_at IS NOT NULL
+         AND email_verify_expires_at > $2
        RETURNING id, email`,
-      [token, now]
+      [tokenHash, now]
     );
 
     if (res.rows.length === 0) {

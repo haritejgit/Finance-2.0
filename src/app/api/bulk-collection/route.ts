@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireOwnerSession } from "@/lib/server/auth";
 import { withTransaction } from "@/lib/server/db";
 import { apiError, badRequest } from "@/lib/server/http";
+import { getIdempotentReplay, readIdempotencyKey, saveIdempotentReplay } from "@/lib/server/idempotency";
 import { reconcileLoanInTx } from "@/lib/server/ledger";
 import { mapCustomerRow, mapLoanRow } from "@/lib/server/mappers";
 import { endOfLocalDay, startOfLocalDay } from "@/lib/domain/dates";
@@ -34,11 +35,14 @@ const bulkSchema = z.object({
 export async function POST(req: Request) {
   try {
     const { ownerId } = await requireOwnerSession();
+    const idempotencyKey = readIdempotencyKey(req);
     const body = bulkSchema.parse(await req.json());
     const dayStart = startOfLocalDay(body.date);
     const dayEnd = endOfLocalDay(body.date);
 
     const result = await withTransaction(async (client) => {
+      const replay = await getIdempotentReplay(client, ownerId, "bulk:create", idempotencyKey);
+      if (replay) return { replay };
       const duplicateNames: string[] = [];
       const prepared: Array<{
         id: string;
@@ -156,11 +160,16 @@ export async function POST(req: Request) {
         }
       }
 
-      return { count: prepared.length };
+      const responseBody = { count: prepared.length };
+      await saveIdempotentReplay(client, ownerId, "bulk:create", idempotencyKey, 201, responseBody);
+      return { responseBody };
     });
 
+    if ("replay" in result && result.replay) {
+      return NextResponse.json(result.replay.body, { status: result.replay.status });
+    }
     if ("error" in result) return badRequest(result.error ?? "Bulk save failed.", result.status);
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result.responseBody, { status: 201 });
   } catch (err) {
     return apiError(err);
   }

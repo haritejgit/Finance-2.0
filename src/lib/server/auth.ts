@@ -1,38 +1,18 @@
-import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { query } from "./db";
+import {
+  generateId,
+  generateOpaqueToken,
+  hashPassword,
+  hashToken,
+  verifyPassword,
+} from "./crypto";
 import type { Profile, PublicProfile, UserRole } from "@/lib/domain/types";
+
+export { generateId, generateOpaqueToken, hashPassword, hashToken, verifyPassword };
 
 export const SESSION_COOKIE_NAME = "kf_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
-}
-
-export function verifyPassword(password: string, storedHash: string): boolean {
-  const parts = storedHash.split(":");
-  if (parts.length !== 2) return false;
-  const [salt, keyHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const stored = Buffer.from(keyHex, "hex");
-  if (derived.length !== stored.length) return false;
-  return crypto.timingSafeEqual(derived, stored);
-}
-
-export function generateOpaqueToken(bytes = 32): string {
-  return crypto.randomBytes(bytes).toString("hex");
-}
-
-export function hashToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
-
-export function generateId(prefix: string): string {
-  return `${prefix}_${crypto.randomBytes(10).toString("hex")}`;
-}
 
 export function mapProfileRow(row: Record<string, unknown>): Profile {
   return {

@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS payments (
   notes VARCHAR(500) NOT NULL DEFAULT '',
   nested_user_id TEXT,
   auto_due BOOLEAN NOT NULL DEFAULT FALSE,
+  idempotency_key VARCHAR(128),
   created_at BIGINT NOT NULL
 );
 
@@ -131,6 +132,10 @@ CREATE INDEX IF NOT EXISTS idx_payments_owner ON payments (owner_id);
 CREATE INDEX IF NOT EXISTS idx_payments_loan ON payments (owner_id, loan_id);
 CREATE INDEX IF NOT EXISTS idx_payments_customer ON payments (owner_id, customer_id);
 CREATE INDEX IF NOT EXISTS idx_payments_date ON payments (owner_id, date);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_owner_idempotency
+  ON payments (owner_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS expenses (
   id VARCHAR(80) PRIMARY KEY,
@@ -284,3 +289,24 @@ CREATE TABLE IF NOT EXISTS advisor_usage (
   window_start BIGINT NOT NULL,
   request_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+  rate_key VARCHAR(200) PRIMARY KEY,
+  window_start BIGINT NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  owner_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  scope VARCHAR(64) NOT NULL,
+  idempotency_key VARCHAR(128) NOT NULL,
+  status_code INTEGER NOT NULL,
+  response_json JSONB NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (owner_id, scope, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys (created_at);
+CREATE INDEX IF NOT EXISTS idx_customers_owner_village_book
+  ON customers (owner_id, village_id, numerical_id)
+  WHERE numerical_id IS NOT NULL;

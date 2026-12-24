@@ -64,6 +64,26 @@ export async function POST(req: Request) {
       return badRequest("Only nested collectors create staging rows.", 403);
     }
     const body = stagingCreateSchema.parse(await req.json());
+
+    // Verify customerId belongs to this owner (either existing customer or nested collector's temp customer)
+    if (body.customerId.startsWith("temp_cust_")) {
+      const tempCheck = await query(
+        `SELECT id FROM nested_temp_customers WHERE id = $1 AND owner_id = $2 AND nested_user_id = $3 LIMIT 1`,
+        [body.customerId, ownerId, profile.id]
+      );
+      if (tempCheck.rows.length === 0) {
+        return badRequest("Temporary customer not found.", 404);
+      }
+    } else {
+      const custCheck = await query(
+        `SELECT id FROM customers WHERE id = $1 AND owner_id = $2 LIMIT 1`,
+        [body.customerId, ownerId]
+      );
+      if (custCheck.rows.length === 0) {
+        return badRequest("Customer not found.", 404);
+      }
+    }
+
     const id = generateId("stg");
     const now = Date.now();
 

@@ -1,3 +1,4 @@
+import { maskAadhaar } from "@/lib/domain/money";
 import type {
   BlockedIdentity,
   Customer,
@@ -56,6 +57,17 @@ export function mapCustomerRow(row: Record<string, unknown>): Customer {
         ? Number(row.custom_recommended_amount)
         : null,
     renewalRevision: Number(row.renewal_revision ?? 0),
+  };
+}
+
+/**
+ * Masks sensitive Aadhaar identifiers before returning customer payloads to browsers.
+ */
+export function mapPublicCustomerRow(row: Record<string, unknown>): Customer {
+  const c = mapCustomerRow(row);
+  return {
+    ...c,
+    aadhaar: maskAadhaar(c.aadhaar),
   };
 }
 

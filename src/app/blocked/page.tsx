@@ -6,12 +6,16 @@ import { ArrowLeft, ShieldBan, Trash2 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
 import { apiFetch } from "@/lib/client/api";
 import { Button, Card, Field, inputClass } from "@/components/ui";
-import { formatShortDate, maskAadhaar } from "@/lib/domain";
+import { formatShortDate } from "@/lib/domain";
 import type { BlockedIdentity } from "@/lib/domain/types";
+
+interface BlockedRowItem extends BlockedIdentity {
+  token?: string;
+}
 
 export default function BlockedIdentitiesPage() {
   const { workspace, t, refreshWorkspace, toast } = useApp();
-  const [items, setItems] = useState<BlockedIdentity[]>([]);
+  const [items, setItems] = useState<BlockedRowItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [aadhaar, setAadhaar] = useState("");
   const [reason, setReason] = useState("");
@@ -128,14 +132,14 @@ export default function BlockedIdentitiesPage() {
         ) : (
           <div className="divide-y divide-[var(--border)]">
             {items.map((item) => (
-              <div key={item.aadhaar} className="flex items-center justify-between gap-3 py-3">
+              <div key={item.token ?? item.aadhaar} className="flex items-center justify-between gap-3 py-3">
                 <div>
-                  <div className="font-mono text-sm font-semibold">{maskAadhaar(item.aadhaar)}</div>
+                  <div className="font-mono text-sm font-semibold">{item.aadhaar}</div>
                   <div className="text-xs text-[var(--text-muted)]">
                     {item.reason || "No reason specified"} · {formatShortDate(item.blockedAt)}
                   </div>
                 </div>
-                <Button variant="secondary" size="sm" onClick={() => void handleUnblock(item.aadhaar)}>
+                <Button variant="secondary" size="sm" onClick={() => void handleUnblock(item.token ?? item.aadhaar)}>
                   <Trash2 className="h-3.5 w-3.5 text-red-600" />
                   {t("unblock")}
                 </Button>

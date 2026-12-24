@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { requireOwnerSession, generateId } from "@/lib/server/auth";
 import { withTransaction } from "@/lib/server/db";
 import { apiError, badRequest } from "@/lib/server/http";
-import { mapCustomerRow, mapLoanRow, mapPaymentRow } from "@/lib/server/mappers";
+import { getIdempotentReplay, readIdempotencyKey, saveIdempotentReplay } from "@/lib/server/idempotency";
+import { mapLoanRow, mapPaymentRow, mapPublicCustomerRow } from "@/lib/server/mappers";
 import { calculateLoanTotals, calculateStandardProcessingFee } from "@/lib/domain/loans";
 import { renewLoanSchema } from "@/lib/domain/validation";
 
@@ -12,9 +13,13 @@ import { renewLoanSchema } from "@/lib/domain/validation";
 export async function POST(req: Request) {
   try {
     const { ownerId } = await requireOwnerSession();
+    const idempotencyKey = readIdempotencyKey(req);
     const body = renewLoanSchema.parse(await req.json());
 
     const result = await withTransaction(async (client) => {
+      const replay = await getIdempotentReplay(client, ownerId, "loan:renew", idempotencyKey);
+      if (replay) return { replay };
+
       // Precondition 2: Customer still belongs to this owner (locked for update)
       const custRes = await client.query(
         `SELECT * FROM customers WHERE id = $1 AND owner_id = $2 FOR UPDATE`,
@@ -23,13 +28,14 @@ export async function POST(req: Request) {
       if (custRes.rows.length === 0) {
         return { error: "Unable to verify the customer's current loan state. Check your connection and try again.", status: 404 as const };
       }
-      const customer = mapCustomerRow(custRes.rows[0]);
+      const customer = mapPublicCustomerRow(custRes.rows[0]);
+      const rawAadhaar = String(custRes.rows[0].aadhaar ?? "");
 
       // Precondition 1: Aadhaar not blocked
-      if (customer.aadhaar && customer.aadhaar.length === 12) {
+      if (rawAadhaar && rawAadhaar.length === 12) {
         const blocked = await client.query(
           `SELECT 1 FROM blocked_identities WHERE owner_id = $1 AND aadhaar = $2 LIMIT 1`,
-          [ownerId, customer.aadhaar]
+          [ownerId, rawAadhaar]
         );
         if (blocked.rows.length > 0) {
           return { error: "This customer's Aadhaar number is blocked and cannot be renewed.", status: 400 as const };
@@ -127,16 +133,21 @@ export async function POST(req: Request) {
         [newLoanId, ownerId, customer.id, principal, interest, totalPayable, body.date, body.mode, feeCharged, feeAmount, now]
       );
 
-      return {
-        customer: mapCustomerRow(updatedCustRes.rows[0]),
+      const responseBody = {
+        customer: mapPublicCustomerRow(updatedCustRes.rows[0]),
         oldLoanId: targetLoan.id,
         closurePayment,
         newLoan: mapLoanRow(newLoanRes.rows[0]),
       };
+      await saveIdempotentReplay(client, ownerId, "loan:renew", idempotencyKey, 201, responseBody);
+      return { responseBody };
     });
 
+    if ("replay" in result && result.replay) {
+      return NextResponse.json(result.replay.body, { status: result.replay.status });
+    }
     if ("error" in result) return badRequest(result.error ?? "Renewal failed.", result.status);
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result.responseBody, { status: 201 });
   } catch (err) {
     return apiError(err);
   }

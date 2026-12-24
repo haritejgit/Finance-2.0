@@ -11,7 +11,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { apiFetch, createIdempotencyKey } from "@/lib/client/api";
 import { Badge, Button, Card, Field, inputClass } from "@/components/ui";
 import {
   calculateProcessingFeeAndNet,
@@ -335,36 +335,67 @@ export default function ReportsPage() {
 
     setExporting(true);
     try {
-      const XLSX = await import("xlsx-js-style");
-      const wb = XLSX.utils.book_new();
+      const { default: writeXlsxFile } = await import("write-excel-file/browser");
+      type ExcelCell = import("write-excel-file/browser").CellObject;
+      type ExcelRow = import("write-excel-file/browser").Row;
+      type ExcelSheet = import("write-excel-file/browser").Sheet<Blob>;
+      type ExcelStyle = {
+        fontWeight?: "bold";
+        fontSize?: number;
+        textColor?: string;
+        backgroundColor?: string;
+        borderColor?: string;
+        borderStyle?: "thin";
+        height?: number;
+      };
+
       const reportStart = f.startMs;
       const reportEnd = to.endMs;
 
-      const baseAlign = { horizontal: "center", vertical: "center", wrapText: true };
-      const standardStyle = { alignment: baseAlign };
-      const headerStyle = {
-        font: { bold: true, color: { rgb: "000000" } },
-        fill: { patternType: "solid", fgColor: { rgb: "C0C0C0" } },
-        alignment: baseAlign,
-        border: {
-          top: { style: "thin", color: { rgb: "000000" } },
-          bottom: { style: "thin", color: { rgb: "000000" } },
-          left: { style: "thin", color: { rgb: "000000" } },
-          right: { style: "thin", color: { rgb: "000000" } },
-        },
+      const makeCell = (
+        raw: string | number,
+        extra: ExcelStyle = {}
+      ): ExcelCell => {
+        if (typeof raw === "number") {
+          return {
+            value: raw,
+            type: Number,
+            align: "center",
+            alignVertical: "center",
+            ...extra,
+          };
+        }
+        return {
+          value: raw,
+          type: String,
+          align: "center",
+          alignVertical: "center",
+          wrap: true,
+          ...extra,
+        };
       };
-      const dueStyle = {
-        font: { bold: true, color: { rgb: "FFFFFF" } },
-        fill: { patternType: "solid", fgColor: { rgb: "FF0000" } },
-        alignment: baseAlign,
+
+      const headerProps: ExcelStyle = {
+        fontWeight: "bold",
+        textColor: "#000000",
+        backgroundColor: "#C0C0C0",
+        borderColor: "#000000",
+        borderStyle: "thin",
+        height: 24,
       };
-      const movedStyle = { font: { bold: true, color: { rgb: "FF8C00" } }, alignment: baseAlign };
-      const closedStyle = { font: { bold: true, color: { rgb: "7F7F7F" } }, alignment: baseAlign };
-      const orangeStyle = { font: { bold: true, color: { rgb: "C55A11" } }, alignment: baseAlign };
-      const redTextStyle = { font: { bold: true, color: { rgb: "FF0000" } }, alignment: baseAlign };
+      const dueProps: ExcelStyle = {
+        fontWeight: "bold",
+        textColor: "#FFFFFF",
+        backgroundColor: "#FF0000",
+      };
+      const movedProps: ExcelStyle = { fontWeight: "bold", textColor: "#FF8C00" };
+      const closedProps: ExcelStyle = { fontWeight: "bold", textColor: "#7F7F7F" };
+      const orangeProps: ExcelStyle = { fontWeight: "bold", textColor: "#C55A11" };
+      const redTextProps: ExcelStyle = { fontWeight: "bold", textColor: "#FF0000" };
 
       const orderedDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
       const orderedShifts: Shift[] = ["Morning", "Evening"];
+      const sheets: ExcelSheet[] = [];
 
       for (const dayName of orderedDays) {
         for (const shiftName of orderedShifts) {
@@ -408,19 +439,19 @@ export default function ReportsPage() {
           });
           if (weekDates.length === 0) continue;
 
-          const weeklyDisbursed = new Array(weekDates.length).fill(0);
-          const weeklyCollected = new Array(weekDates.length).fill(0);
-          const sheetData: Array<Array<string | number>> = [
-            [`${dayName} ${shiftName}`],
-            ["ID", "C/O", "Name", "Village, Phone Number and Aadhar", ...weekDates.map(formatDmyDash)],
-          ];
-          const cellStyles = new Map<string, unknown>();
-          const setStyle = (r: number, c: number, style: unknown) => {
-            cellStyles.set(XLSX.utils.encode_cell({ r, c }), style);
-          };
+          const weeklyDisbursed = new Array<number>(weekDates.length).fill(0);
+          const weeklyCollected = new Array<number>(weekDates.length).fill(0);
 
-          setStyle(0, 0, { font: { bold: true, color: { rgb: "000000" }, sz: 12 }, alignment: baseAlign });
-          for (let col = 0; col < 4 + weekDates.length; col++) setStyle(1, col, headerStyle);
+          const rows: ExcelRow[] = [
+            [makeCell(`${dayName} ${shiftName}`, { fontWeight: "bold", fontSize: 12, textColor: "#000000", height: 24 })],
+            [
+              makeCell("ID", headerProps),
+              makeCell("C/O", headerProps),
+              makeCell("Name", headerProps),
+              makeCell("Village, Phone Number and Aadhaar", headerProps),
+              ...weekDates.map((wd) => makeCell(formatDmyDash(wd), headerProps)),
+            ],
+          ];
 
           const sortedVillages = [...shiftVillages].sort((a, b) => a.name.localeCompare(b.name));
           for (const village of sortedVillages) {
@@ -436,19 +467,19 @@ export default function ReportsPage() {
             if (vCusts.length === 0) continue;
             const villageCollectionDates = getCollectionDatesForVillage(village, reportEnd);
 
-            const vhRow = sheetData.length;
-            sheetData.push([`Village: ${village.name}`]);
-            setStyle(vhRow, 0, {
-              font: { bold: true, color: { rgb: "FFFFFF" }, sz: 11 },
-              fill: { patternType: "solid", fgColor: { rgb: "1565C0" } },
-              alignment: baseAlign,
-            });
+            const bannerRow: ExcelRow = [
+              makeCell(`Village: ${village.name}`, {
+                fontWeight: "bold",
+                fontSize: 11,
+                textColor: "#FFFFFF",
+                backgroundColor: "#1565C0",
+                height: 24,
+              }),
+            ];
             for (let col = 1; col < 4 + weekDates.length; col++) {
-              setStyle(vhRow, col, {
-                fill: { patternType: "solid", fgColor: { rgb: "1565C0" } },
-                alignment: baseAlign,
-              });
+              bannerRow.push(makeCell("", { backgroundColor: "#1565C0", height: 24 }));
             }
+            rows.push(bannerRow);
 
             for (const customer of vCusts) {
               const history = customer.villageHistory ?? [];
@@ -471,34 +502,24 @@ export default function ReportsPage() {
               );
 
               for (const seg of segments) {
-                const rIdx = sheetData.length;
-                const row: Array<string | number> = [
-                  seg.bookNumber ?? customer.numericalId ?? "",
-                  customer.coBorrowerId ? String(customer.coBorrowerId) : customer.coBorrowerName || "",
-                  customer.name,
-                  `${village.name}\n${customer.phone}${customer.altPhone ? `\nAlt: ${customer.altPhone}` : ""}${customer.aadhaar ? `\n${customer.aadhaar}` : ""}`,
-                ];
-                for (let col = 0; col < 4; col++) setStyle(rIdx, col, standardStyle);
+                const detailStr = `${village.name}\n${customer.phone}${customer.altPhone ? `\nAlt: ${customer.altPhone}` : ""}${customer.aadhaar ? `\n${customer.aadhaar}` : ""}`;
+                const weekCells: ExcelCell[] = [];
 
                 weekDates.forEach((weekDate, wIdx) => {
                   const startW = startOfLocalDay(mondayWeeks[wIdx]);
                   const endW = endOfLocalDay(mondayWeeks[wIdx] + 6 * MS_PER_DAY);
-                  const colIdx = 4 + wIdx;
                   const colWeek = getIsoWeekLabel(weekDate);
 
                   if (colWeek < seg.fromIsoWeek) {
-                    row.push("");
-                    setStyle(rIdx, colIdx, standardStyle);
+                    weekCells.push(makeCell(""));
                     return;
                   }
                   if (seg.toIsoWeek && colWeek >= seg.toIsoWeek) {
-                    row.push("MOVED");
-                    setStyle(rIdx, colIdx, movedStyle);
+                    weekCells.push(makeCell("MOVED", movedProps));
                     return;
                   }
                   if (!customer.active) {
-                    row.push("Closed");
-                    setStyle(rIdx, colIdx, closedStyle);
+                    weekCells.push(makeCell("Closed", closedProps));
                     return;
                   }
 
@@ -507,8 +528,7 @@ export default function ReportsPage() {
                     const wasPreviously = village.routeHistory?.some(
                       (s) => s.dayOfWeek === dayName && s.shift === shiftName && s.from < weekDate
                     );
-                    row.push(wasPreviously ? "MOVED" : "");
-                    setStyle(rIdx, colIdx, wasPreviously ? movedStyle : standardStyle);
+                    weekCells.push(makeCell(wasPreviously ? "MOVED" : "", wasPreviously ? movedProps : {}));
                     return;
                   }
 
@@ -536,28 +556,24 @@ export default function ReportsPage() {
                     const newPaid = weekPayments
                       .filter((p) => isRealCollection(p) && p.paymentType !== "RENEWAL_CLOSURE" && newLoanIds.has(p.loanId))
                       .reduce((s, p) => s + p.amount, 0);
-                    const totalPaid = oldPaid + newPaid;
-                    weeklyCollected[wIdx] += totalPaid;
+                    weeklyCollected[wIdx] += oldPaid + newPaid;
 
                     const lines: string[] = [];
                     if (carryNote) lines.push(carryNote);
                     if (oldPaid > 0) lines.push(String(Math.trunc(oldPaid)));
                     lines.push(String(Math.trunc(displayedTotal)));
                     if (newPaid > 0) lines.push(String(Math.trunc(newPaid)));
-                    row.push(lines.length === 1 ? Number(lines[0]) || lines[0] : lines.join("\n"));
-                    setStyle(rIdx, colIdx, orangeStyle);
+                    const cellVal = lines.length === 1 ? Number(lines[0]) || lines[0] : lines.join("\n");
+                    weekCells.push(makeCell(cellVal, orangeProps));
                   } else if (weekPayments.length > 0) {
                     const regAmt = weekPayments.filter((p) => isRealCollection(p)).reduce((s, p) => s + p.amount, 0);
                     if (regAmt > 0) {
                       weeklyCollected[wIdx] += regAmt;
-                      row.push(carryNote ? `${carryNote}\n${regAmt}` : regAmt);
-                      setStyle(rIdx, colIdx, standardStyle);
+                      weekCells.push(makeCell(carryNote ? `${carryNote}\n${regAmt}` : regAmt));
                     } else if (weekPayments.some((p) => isDuePayment(p))) {
-                      row.push(carryNote ? `${carryNote}\nDue` : "Due");
-                      setStyle(rIdx, colIdx, dueStyle);
+                      weekCells.push(makeCell(carryNote ? `${carryNote}\nDue` : "Due", dueProps));
                     } else {
-                      row.push(carryNote || "");
-                      setStyle(rIdx, colIdx, standardStyle);
+                      weekCells.push(makeCell(carryNote || ""));
                     }
                   } else {
                     const openThen = cLoans.some(
@@ -565,56 +581,70 @@ export default function ReportsPage() {
                         startOfLocalDay(l.startDate) <= endW &&
                         (l.status === "ACTIVE" || cPays.some((p) => p.loanId === l.id && endOfLocalDay(p.date) >= startW))
                     );
-                    row.push(openThen ? (carryNote ? `${carryNote}\nDue` : "Due") : carryNote || "");
-                    setStyle(rIdx, colIdx, openThen ? dueStyle : standardStyle);
+                    weekCells.push(
+                      openThen
+                        ? makeCell(carryNote ? `${carryNote}\nDue` : "Due", dueProps)
+                        : makeCell(carryNote || "")
+                    );
                   }
                 });
 
-                sheetData.push(row);
+                const rowTexts = [detailStr, ...weekCells.map((c) => (typeof c.value === "string" ? c.value : ""))];
+                const maxLines = Math.max(...rowTexts.map((v) => (v ? v.split("\n").length : 1)), 1);
+                const rowHeight = Math.max(46, maxLines * 18);
+
+                rows.push([
+                  makeCell(seg.bookNumber ?? customer.numericalId ?? "", { height: rowHeight }),
+                  makeCell(customer.coBorrowerId ? String(customer.coBorrowerId) : customer.coBorrowerName || "", { height: rowHeight }),
+                  makeCell(customer.name, { height: rowHeight }),
+                  makeCell(detailStr, { height: rowHeight }),
+                  ...weekCells.map((wc) => ({ ...wc, height: rowHeight })),
+                ]);
               }
             }
           }
 
-          sheetData.push([]);
-          const collectedRowIdx = sheetData.length;
-          sheetData.push(["", "", "", "TOTAL COLLECTED", ...weeklyCollected]);
-          const disbursedRowIdx = sheetData.length;
-          sheetData.push(["", "", "", "TOTAL DISBURSED", ...weeklyDisbursed]);
-
-          weekDates.forEach((_, idx) => {
-            setStyle(collectedRowIdx, 4 + idx, orangeStyle);
-            setStyle(disbursedRowIdx, 4 + idx, redTextStyle);
-          });
-          setStyle(collectedRowIdx, 3, orangeStyle);
-          setStyle(disbursedRowIdx, 3, redTextStyle);
-
-          const ws = XLSX.utils.aoa_to_sheet(sheetData);
-          cellStyles.forEach((style, ref) => {
-            if (ws[ref]) (ws[ref] as unknown as { s: unknown }).s = style;
-          });
-          ws["!cols"] = [
-            { wch: 10 },
-            { wch: 10 },
-            { wch: 22 },
-            { wch: 35 },
-            ...weekDates.map(() => ({ wch: 15 })),
-          ];
-          ws["!rows"] = sheetData.map((row, idx) => {
-            if (idx === 0 || idx === 1 || idx >= collectedRowIdx - 1) return { hpt: 24 };
-            const maxLines = Math.max(...row.map((c) => (typeof c === "string" ? c.split("\n").length : 1)), 1);
-            return { hpt: Math.max(46, maxLines * 18) };
-          });
+          rows.push([]);
+          rows.push([
+            makeCell(""),
+            makeCell(""),
+            makeCell(""),
+            makeCell("TOTAL COLLECTED", { ...orangeProps, height: 24 }),
+            ...weeklyCollected.map((amt) => makeCell(amt, { ...orangeProps, height: 24 })),
+          ]);
+          rows.push([
+            makeCell(""),
+            makeCell(""),
+            makeCell(""),
+            makeCell("TOTAL DISBURSED", { ...redTextProps, height: 24 }),
+            ...weeklyDisbursed.map((amt) => makeCell(amt, { ...redTextProps, height: 24 })),
+          ]);
 
           const sheetName = `${dayName} ${shiftName}`.replace(/[\\/?*[\]:]/g, "").slice(0, 31);
-          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+          sheets.push({
+            sheet: sheetName,
+            data: rows,
+            columns: [
+              { width: 10 },
+              { width: 10 },
+              { width: 22 },
+              { width: 35 },
+              ...weekDates.map(() => ({ width: 15 })),
+            ],
+          });
         }
       }
 
-      if (wb.SheetNames.length === 0) {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["No customer data found for the selected date range."]]), "No Data");
+      if (sheets.length === 0) {
+        sheets.push({
+          sheet: "No Data",
+          data: [[makeCell("No customer data found for the selected date range.")]],
+        });
       }
 
-      XLSX.writeFile(wb, `${formatFilenameDate(reportStart)} to ${formatFilenameDate(reportEnd)}.xlsx`);
+      await writeXlsxFile(sheets, { fontFamily: "Calibri", fontSize: 11 }).toFile(
+        `${formatFilenameDate(reportStart)} to ${formatFilenameDate(reportEnd)}.xlsx`
+      );
       toast("Styled Weekly Excel Tracker downloaded.", "success");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Excel export failed.", "error");
@@ -625,41 +655,66 @@ export default function ReportsPage() {
 
   async function exportPaymentExcel() {
     if (!paymentReport) return toast("Select valid dates.", "error");
-    const XLSX = await import("xlsx-js-style");
-    const wb = XLSX.utils.book_new();
+    const { default: writeXlsxFile } = await import("write-excel-file/browser");
+    type ExcelCell = import("write-excel-file/browser").CellObject;
+    type ExcelSheet = import("write-excel-file/browser").Sheet<Blob>;
 
-    const payRows = paymentReport.groupedRows.map((p) => ({
-      Date: formatShortDate(p.date),
-      Village: p.villageName,
-      BookNo: p.bookNumber,
-      Customer: p.customerName,
-      Amount: p.amount,
-      Type: p.paymentType,
-      Mode: p.mode,
-      "Customer ID": p.customerId,
-    }));
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(payRows), "Payments");
+    const hdr = (v: string): ExcelCell => ({
+      value: v,
+      type: String,
+      fontWeight: "bold",
+      backgroundColor: "#E2E8F0",
+    });
 
-    const sumRows = [
-      { Metric: "Total Payments", Value: paymentReport.summary.totalCount },
-      { Metric: "Total Amount", Value: paymentReport.summary.totalAmount },
-      { Metric: "Cash Payments", Value: paymentReport.summary.cashCount },
-      { Metric: "PhonePe Payments", Value: paymentReport.summary.phoneCount },
-      { Metric: "Due Marks", Value: paymentReport.summary.dueCount },
-      { Metric: "Report Period", Value: `${fromDate} to ${toDate}` },
+    const sheets: ExcelSheet[] = [
+      {
+        sheet: "Payments",
+        data: [
+          [hdr("Date"), hdr("Village"), hdr("BookNo"), hdr("Customer"), hdr("Amount"), hdr("Type"), hdr("Mode"), hdr("Customer ID")],
+          ...paymentReport.groupedRows.map((p) => [
+            { value: formatShortDate(p.date), type: String },
+            { value: p.villageName, type: String },
+            { value: p.bookNumber, type: String },
+            { value: p.customerName, type: String },
+            { value: p.amount, type: Number },
+            { value: p.paymentType, type: String },
+            { value: p.mode, type: String },
+            { value: p.customerId, type: String },
+          ]),
+        ],
+        columns: [
+          { width: 14 }, { width: 18 }, { width: 10 }, { width: 24 },
+          { width: 12 }, { width: 18 }, { width: 12 }, { width: 20 },
+        ],
+      },
+      {
+        sheet: "Summary",
+        data: [
+          [hdr("Metric"), hdr("Value")],
+          [{ value: "Total Payments", type: String }, { value: paymentReport.summary.totalCount, type: Number }],
+          [{ value: "Total Amount", type: String }, { value: paymentReport.summary.totalAmount, type: Number }],
+          [{ value: "Cash Payments", type: String }, { value: paymentReport.summary.cashCount, type: Number }],
+          [{ value: "PhonePe Payments", type: String }, { value: paymentReport.summary.phoneCount, type: Number }],
+          [{ value: "Due Marks", type: String }, { value: paymentReport.summary.dueCount, type: Number }],
+          [{ value: "Report Period", type: String }, { value: `${fromDate} to ${toDate}`, type: String }],
+        ],
+        columns: [{ width: 22 }, { width: 26 }],
+      },
+      {
+        sheet: "Charts Data",
+        data: [
+          [hdr("Category"), hdr("Count"), hdr("Amount")],
+          [{ value: "Cash", type: String }, { value: paymentReport.summary.cashCount, type: Number }, { value: paymentReport.summary.cashAmount, type: Number }],
+          [{ value: "PhonePe", type: String }, { value: paymentReport.summary.phoneCount, type: Number }, { value: paymentReport.summary.phoneAmount, type: Number }],
+          [{ value: "Regular", type: String }, { value: paymentReport.summary.regularCount, type: Number }, { value: paymentReport.summary.regularAmount, type: Number }],
+          [{ value: "Renewal Closure", type: String }, { value: paymentReport.summary.renewalCount, type: Number }, { value: paymentReport.summary.renewalAmount, type: Number }],
+          [{ value: "Due", type: String }, { value: paymentReport.summary.dueCount, type: Number }, { value: 0, type: Number }],
+        ],
+        columns: [{ width: 18 }, { width: 10 }, { width: 14 }],
+      },
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sumRows), "Summary");
 
-    const chartRows = [
-      { Category: "Cash", Count: paymentReport.summary.cashCount, Amount: paymentReport.summary.cashAmount },
-      { Category: "PhonePe", Count: paymentReport.summary.phoneCount, Amount: paymentReport.summary.phoneAmount },
-      { Category: "Regular", Count: paymentReport.summary.regularCount, Amount: paymentReport.summary.regularAmount },
-      { Category: "Renewal Closure", Count: paymentReport.summary.renewalCount, Amount: paymentReport.summary.renewalAmount },
-      { Category: "Due", Count: paymentReport.summary.dueCount, Amount: 0 },
-    ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(chartRows), "Charts Data");
-
-    XLSX.writeFile(wb, `payment_report_${fromDate}_to_${toDate}.xlsx`);
+    await writeXlsxFile(sheets).toFile(`payment_report_${fromDate}_to_${toDate}.xlsx`);
     toast("Payment report .xlsx downloaded.", "success");
   }
 
@@ -684,6 +739,7 @@ export default function ReportsPage() {
     try {
       const res = await apiFetch<{ count: number }>("/api/bulk-collection", {
         method: "POST",
+        idempotencyKey: createIdempotencyKey("bulk"),
         body: JSON.stringify({ date: parsed.startMs + 12 * 3600 * 1000, items }),
       });
       setBulkDraft({});

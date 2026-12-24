@@ -11,8 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Eye,
-  EyeOff,
   LocateFixed,
   MapPin,
   MessageCircle,
@@ -30,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { ApiError, apiFetch, createIdempotencyKey } from "@/lib/client/api";
 import { openCustomerLedgerPrint } from "@/lib/client/printLedger";
 import { Badge, Button, Card, Field, inputClass, Modal } from "@/components/ui";
 import { PhoneVerifyPanel, type PhoneVerifyStatus } from "@/components/PhoneVerifyPanel";
@@ -47,7 +45,6 @@ import {
   formatShortDate,
   isDuePayment,
   isRealCollection,
-  maskAadhaar,
   MS_PER_DAY,
   normalizeIndianPhoneForWhatsApp,
   parseStrictYmd,
@@ -73,12 +70,11 @@ function CustomerProfileContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const customerId = params.id;
-  const { workspace, t, refreshWorkspace, toast } = useApp();
+  const { workspace, t, refreshWorkspace, queuePendingPayment, toast } = useApp();
 
   const [data, setData] = useState<CustomerProfilePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [revealAadhaar, setRevealAadhaar] = useState(false);
 
   // Pending renew guard (PRD §6.6 #8 & Acceptance Scenario 19)
   const pendingRenewCustomerRef = useRef<string | null>(
@@ -394,6 +390,7 @@ function CustomerProfileContent() {
     try {
       await apiFetch("/api/loans/renew", {
         method: "POST",
+        idempotencyKey: createIdempotencyKey("renew"),
         body: JSON.stringify({
           customerId: customer.id,
           loanId: selectedLoan.id,
@@ -420,39 +417,62 @@ function CustomerProfileContent() {
 
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedLoan) return;
+    if (!selectedLoan || submitting) return;
     const d = parseStrictYmd(payDate);
     if (!d) return toast("Invalid date.", "error");
+    const amt = Number(payAmount);
+    if (!Number.isFinite(amt) || amt <= 0) return toast("Enter a valid positive amount.", "error");
+    const paymentDateMs = d.startMs + 12 * 3600 * 1000;
+    const notesText = payNotes.trim();
+    const idemKey = createIdempotencyKey("pay");
+
     setSubmitting(true);
     try {
       await apiFetch("/api/payments", {
         method: "POST",
+        idempotencyKey: idemKey,
         body: JSON.stringify({
           loanId: selectedLoan.id,
           customerId: customer.id,
-          amount: Number(payAmount),
-          date: d.startMs + 12 * 3600 * 1000,
+          amount: amt,
+          date: paymentDateMs,
           mode: payMode,
-          notes: payNotes.trim(),
+          notes: notesText,
         }),
       });
       setPayOpen(false);
       await loadCustomer();
       await refreshWorkspace();
-      toast("Payment recorded.", "success");
+      toast("Payment confirmed and recorded.", "success");
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Payment failed.", "error");
+      if (err instanceof ApiError && err.isNetworkError) {
+        queuePendingPayment({
+          idempotencyKey: idemKey,
+          loanId: selectedLoan.id,
+          customerId: customer.id,
+          customerName: customer.name,
+          amount: amt,
+          date: paymentDateMs,
+          mode: payMode,
+          notes: notesText,
+        });
+        setPayOpen(false);
+        toast("Connection weak/offline — payment queued locally for safe sync.", "info");
+      } else {
+        toast(err instanceof Error ? err.message : "Payment failed.", "error");
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleMarkDue() {
-    if (!selectedLoan) return;
+    if (!selectedLoan || submitting) return;
     setSubmitting(true);
     try {
       await apiFetch("/api/dues", {
         method: "POST",
+        idempotencyKey: createIdempotencyKey("due"),
         body: JSON.stringify({ loanId: selectedLoan.id, customerId: customer.id, date: Date.now() }),
       });
       await loadCustomer();
@@ -558,7 +578,7 @@ function CustomerProfileContent() {
         name: editName.trim(),
         phone: editPhone.trim(),
         altPhone: editAltPhone.trim(),
-        aadhaar: editAadhaar.trim(),
+        aadhaar: editAadhaar.trim().length > 0 ? editAadhaar.trim() : undefined,
         coBorrowerName: editCoName.trim(),
         coBorrowerId: parsedCoId,
         locationDesc: editLoc.trim(),
@@ -833,7 +853,7 @@ function CustomerProfileContent() {
                     setEditName(customer.name);
                     setEditPhone(customer.phone);
                     setEditAltPhone(customer.altPhone);
-                    setEditAadhaar(customer.aadhaar);
+                    setEditAadhaar("");
                     setEditCoName(customer.coBorrowerName);
                     setEditCoId(customer.coBorrowerId !== null ? String(customer.coBorrowerId) : "");
                     setEditLoc(customer.locationDesc);
@@ -893,18 +913,7 @@ function CustomerProfileContent() {
             <div>
               <div className="text-xs text-[var(--text-muted)]">Aadhaar</div>
               <div className="mt-0.5 flex items-center gap-2 font-mono">
-                <span>
-                  {customer.aadhaar ? (revealAadhaar ? customer.aadhaar : maskAadhaar(customer.aadhaar)) : "—"}
-                </span>
-                {customer.aadhaar && (
-                  <button
-                    type="button"
-                    onClick={() => setRevealAadhaar((v) => !v)}
-                    className="no-print text-[var(--text-muted)] hover:text-[var(--text)]"
-                  >
-                    {revealAadhaar ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
-                )}
+                <span>{customer.aadhaar || "—"}</span>
               </div>
             </div>
 
@@ -1431,8 +1440,16 @@ function CustomerProfileContent() {
             <Field label={t("altPhone")}>
               <input type="tel" value={editAltPhone} onChange={(e) => setEditAltPhone(e.target.value)} className={inputClass} />
             </Field>
-            <Field label={t("aadhaar")}>
-              <input type="text" maxLength={12} value={editAadhaar} onChange={(e) => setEditAadhaar(e.target.value)} className={inputClass} />
+            <Field label={t("aadhaar")} hint="Stored masked; enter 12 digits only to replace">
+              <input
+                type="text"
+                maxLength={12}
+                inputMode="numeric"
+                value={editAadhaar}
+                placeholder={customer.aadhaar ? `${customer.aadhaar} (unchanged)` : "12 digits (optional)"}
+                onChange={(e) => setEditAadhaar(e.target.value)}
+                className={inputClass}
+              />
             </Field>
             <Field label={t("locationDesc")}>
               <input type="text" value={editLoc} onChange={(e) => setEditLoc(e.target.value)} className={inputClass} />

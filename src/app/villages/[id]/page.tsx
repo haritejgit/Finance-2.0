@@ -21,7 +21,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { ApiError, apiFetch, createIdempotencyKey } from "@/lib/client/api";
 import { Badge, Button, Card, Field, inputClass, Modal } from "@/components/ui";
 import { PhoneVerifyPanel, type PhoneVerifyStatus } from "@/components/PhoneVerifyPanel";
 import { UpiQrModal } from "@/components/UpiQrModal";
@@ -83,7 +83,7 @@ export default function VillageCustomersPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const villageId = params.id;
-  const { workspace, t, refreshWorkspace, toast } = useApp();
+  const { workspace, t, refreshWorkspace, queuePendingPayment, toast } = useApp();
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<VillageFilter>("all");
@@ -91,7 +91,7 @@ export default function VillageCustomersPage() {
   const [qrTarget, setQrTarget] = useState<{ customer: Customer; loan: Loan } | null>(null);
 
   // Collection Modal
-  const [payTarget, setPayTarget] = useState<{ customer: Customer; loan: Loan; paidThisWeek: number } | null>(null);
+  const [payTarget, setPayTarget] = useState<{ customer: Customer; loan: Loan; paidThisWeek: number; idempotencyKey: string } | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("CASH");
   const [payAmount, setPayAmount] = useState("");
   const [payDate, setPayDate] = useState(() => toDateInputValue(Date.now()));
@@ -370,7 +370,7 @@ export default function VillageCustomersPage() {
   const previewWeekly = calculateWeeklyTarget(parsedPrincipal, previewTotals.totalPayable);
 
   function openPaymentSheet(customer: Customer, loan: Loan, mode: PaymentMode, paidThisWeek: number) {
-    setPayTarget({ customer, loan, paidThisWeek });
+    setPayTarget({ customer, loan, paidThisWeek, idempotencyKey: createIdempotencyKey("pay") });
     setPayMode(mode);
     setPayAmount(String(calculateWeeklyTarget(loan.principal, loan.balance)));
     setPayDate(toDateInputValue(Date.now()));
@@ -379,7 +379,7 @@ export default function VillageCustomersPage() {
 
   async function handleSavePayment(e: React.FormEvent) {
     e.preventDefault();
-    if (!payTarget) return;
+    if (!payTarget || submitting) return;
     const amt = Number(payAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
       toast("Payment amount must be a positive number.", "error");
@@ -391,34 +391,56 @@ export default function VillageCustomersPage() {
       return;
     }
 
+    const paymentDateMs = parsedDate.startMs + 12 * 3600 * 1000;
+    const notesText = payNotes.trim();
+    const idemKey = payTarget.idempotencyKey;
+
     setSubmitting(true);
     try {
       await apiFetch("/api/payments", {
         method: "POST",
+        idempotencyKey: idemKey,
         body: JSON.stringify({
           loanId: payTarget.loan.id,
           customerId: payTarget.customer.id,
           amount: amt,
-          date: parsedDate.startMs + 12 * 3600 * 1000,
+          date: paymentDateMs,
           mode: payMode,
-          notes: payNotes.trim(),
+          notes: notesText,
         }),
       });
       setPayTarget(null);
       await refreshWorkspace();
-      toast("Payment recorded.", "success");
+      toast("Payment confirmed and recorded.", "success");
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to record payment.", "error");
+      if (err instanceof ApiError && err.isNetworkError) {
+        queuePendingPayment({
+          idempotencyKey: idemKey,
+          loanId: payTarget.loan.id,
+          customerId: payTarget.customer.id,
+          customerName: payTarget.customer.name,
+          amount: amt,
+          date: paymentDateMs,
+          mode: payMode,
+          notes: notesText,
+        });
+        setPayTarget(null);
+        toast("Connection weak/offline — payment queued locally for safe sync.", "info");
+      } else {
+        toast(err instanceof Error ? err.message : "Failed to record payment.", "error");
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleMarkDue(customer: Customer, loan: Loan) {
+    if (submitting) return;
     setSubmitting(true);
     try {
       await apiFetch("/api/dues", {
         method: "POST",
+        idempotencyKey: createIdempotencyKey("due"),
         body: JSON.stringify({
           loanId: loan.id,
           customerId: customer.id,

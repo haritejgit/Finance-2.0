@@ -1,9 +1,14 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireOwnerSession } from "@/lib/server/auth";
 import { query } from "@/lib/server/db";
 import { apiError, badRequest } from "@/lib/server/http";
-import { mapBlockedRow } from "@/lib/server/mappers";
+import { maskAadhaar } from "@/lib/domain/money";
 import { blockedIdentitySchema } from "@/lib/domain/validation";
+
+function blockedToken(ownerId: string, aadhaar: string): string {
+  return crypto.createHash("sha256").update(`${ownerId}:${aadhaar}`).digest("hex").slice(0, 32);
+}
 
 export async function GET() {
   try {
@@ -12,7 +17,19 @@ export async function GET() {
       `SELECT * FROM blocked_identities WHERE owner_id = $1 ORDER BY blocked_at DESC`,
       [ownerId]
     );
-    return NextResponse.json({ blocked: res.rows.map(mapBlockedRow) });
+    return NextResponse.json({
+      blocked: res.rows.map((r) => {
+        const raw = String(r.aadhaar);
+        return {
+          ownerId: String(r.owner_id),
+          aadhaar: maskAadhaar(raw),
+          token: blockedToken(ownerId, raw),
+          reason: String(r.reason ?? ""),
+          blockedBy: String(r.blocked_by ?? ""),
+          blockedAt: Number(r.blocked_at),
+        };
+      }),
+    });
   } catch (err) {
     return apiError(err);
   }
@@ -39,7 +56,20 @@ export async function POST(req: Request) {
       [ownerId, body.aadhaar, body.reason, profile.id, now]
     );
 
-    return NextResponse.json({ blocked: mapBlockedRow(res.rows[0]) }, { status: 201 });
+    const row = res.rows[0];
+    return NextResponse.json(
+      {
+        blocked: {
+          ownerId: String(row.owner_id),
+          aadhaar: maskAadhaar(String(row.aadhaar)),
+          token: blockedToken(ownerId, String(row.aadhaar)),
+          reason: String(row.reason ?? ""),
+          blockedBy: String(row.blocked_by ?? ""),
+          blockedAt: Number(row.blocked_at),
+        },
+      },
+      { status: 201 }
+    );
   } catch (err) {
     return apiError(err);
   }

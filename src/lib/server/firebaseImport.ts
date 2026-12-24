@@ -312,7 +312,8 @@ export async function importLegacyCollectionsInTx(
       `INSERT INTO villages (id, owner_id, name, day_of_week, shift, route_history, created_at)
        VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
        ON CONFLICT (id) DO UPDATE SET
-         name=EXCLUDED.name, day_of_week=EXCLUDED.day_of_week, shift=EXCLUDED.shift, route_history=EXCLUDED.route_history`,
+         name=EXCLUDED.name, day_of_week=EXCLUDED.day_of_week, shift=EXCLUDED.shift, route_history=EXCLUDED.route_history
+       WHERE villages.owner_id = EXCLUDED.owner_id`,
       [id, targetOwnerId, name, dayOfWeek, shift, JSON.stringify(routeHistory), createdAt]
     );
     validVillageIds.add(id);
@@ -438,7 +439,8 @@ export async function importLegacyCollectionsInTx(
         active=EXCLUDED.active, is_blocked_tombstone=EXCLUDED.is_blocked_tombstone,
         cycle_start_day=EXCLUDED.cycle_start_day, village_history=EXCLUDED.village_history,
         move_meta=EXCLUDED.move_meta, custom_recommended_amount=EXCLUDED.custom_recommended_amount,
-        renewal_revision=EXCLUDED.renewal_revision`,
+        renewal_revision=EXCLUDED.renewal_revision
+      WHERE customers.owner_id = EXCLUDED.owner_id`,
       chunk.flat()
     );
     counts.customers += chunk.length;
@@ -508,7 +510,8 @@ export async function importLegacyCollectionsInTx(
         principal=EXCLUDED.principal, interest=EXCLUDED.interest, total_payable=EXCLUDED.total_payable,
         balance=EXCLUDED.balance, start_date=EXCLUDED.start_date, status=EXCLUDED.status,
         disbursement_mode=EXCLUDED.disbursement_mode, payment_mode=EXCLUDED.payment_mode,
-        processing_fee_charged=EXCLUDED.processing_fee_charged, processing_fee_amount=EXCLUDED.processing_fee_amount`,
+        processing_fee_charged=EXCLUDED.processing_fee_charged, processing_fee_amount=EXCLUDED.processing_fee_amount
+      WHERE loans.owner_id = EXCLUDED.owner_id`,
       chunk.flat()
     );
     counts.loans += chunk.length;
@@ -517,6 +520,7 @@ export async function importLegacyCollectionsInTx(
   // 4. Payments (batched in chunks of 500 — fast for 18,000+ rows!)
   const paymentRows: Array<unknown[]> = [];
   for (const p of data.payments ?? []) {
+    if (!belongsToOwner(p, sourceOwnerUid)) continue;
     const id = String(p.id ?? "").slice(0, 80);
     const loanId = String(p.loanId ?? p.loan_id ?? "").slice(0, 80);
     const customerId = String(p.customerId ?? p.customer_id ?? "").slice(0, 80);
@@ -562,7 +566,8 @@ export async function importLegacyCollectionsInTx(
       ON CONFLICT (id) DO UPDATE SET
         amount=EXCLUDED.amount, date=EXCLUDED.date, week_number=EXCLUDED.week_number,
         payment_type=EXCLUDED.payment_type, payment_mode=EXCLUDED.payment_mode,
-        type=EXCLUDED.type, notes=EXCLUDED.notes, auto_due=EXCLUDED.auto_due`,
+        type=EXCLUDED.type, notes=EXCLUDED.notes, auto_due=EXCLUDED.auto_due
+      WHERE payments.owner_id = EXCLUDED.owner_id`,
       chunk.flat()
     );
     counts.payments += chunk.length;
@@ -595,7 +600,8 @@ export async function importLegacyCollectionsInTx(
     await client.query(
       `INSERT INTO expenses (id, owner_id, amount, date, description, mode, created_at)
        VALUES ${placeholders}
-       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, date=EXCLUDED.date, description=EXCLUDED.description, mode=EXCLUDED.mode`,
+       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, date=EXCLUDED.date, description=EXCLUDED.description, mode=EXCLUDED.mode
+       WHERE expenses.owner_id = EXCLUDED.owner_id`,
       chunk.flat()
     );
     counts.expenses += chunk.length;
@@ -611,7 +617,8 @@ export async function importLegacyCollectionsInTx(
     await client.query(
       `INSERT INTO investments (id, owner_id, amount, date, investor_name, mode, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, date=EXCLUDED.date, investor_name=EXCLUDED.investor_name, mode=EXCLUDED.mode`,
+       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, date=EXCLUDED.date, investor_name=EXCLUDED.investor_name, mode=EXCLUDED.mode
+       WHERE investments.owner_id = EXCLUDED.owner_id`,
       [
         id,
         targetOwnerId,
@@ -642,7 +649,8 @@ export async function importLegacyCollectionsInTx(
     await client.query(
       `INSERT INTO balancing_funds (id, owner_id, nested_user_id, date_key, amount, is_nested, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, updated_at=EXCLUDED.updated_at`,
+       ON CONFLICT (id) DO UPDATE SET amount=EXCLUDED.amount, updated_at=EXCLUDED.updated_at
+       WHERE balancing_funds.owner_id = EXCLUDED.owner_id`,
       [
         normalizedId,
         targetOwnerId,
@@ -693,7 +701,8 @@ export async function importLegacyCollectionsInTx(
         monthly_contribution=EXCLUDED.monthly_contribution, annual_return_percent=EXCLUDED.annual_return_percent,
         withdrawal_start=EXCLUDED.withdrawal_start, monthly_withdrawal=EXCLUDED.monthly_withdrawal,
         end_date=EXCLUDED.end_date, minimum_balance=EXCLUDED.minimum_balance,
-        notes=EXCLUDED.notes, status=EXCLUDED.status, updated_at=EXCLUDED.updated_at`,
+        notes=EXCLUDED.notes, status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
+      WHERE investment_plans.owner_id = EXCLUDED.owner_id`,
       [
         id,
         targetOwnerId,
@@ -798,7 +807,8 @@ export async function importLegacyCollectionsInTx(
       await client.query(
         `INSERT INTO nested_accounts (id, owner_id, email, label, opening_fund, active, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7)
-         ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, opening_fund=EXCLUDED.opening_fund, active=EXCLUDED.active`,
+         ON CONFLICT (id) DO UPDATE SET label=EXCLUDED.label, opening_fund=EXCLUDED.opening_fund, active=EXCLUDED.active
+         WHERE nested_accounts.owner_id = EXCLUDED.owner_id`,
         [id, targetOwnerId, email, label, openingFund, active, createdAt]
       );
       validNestedIds.add(id);

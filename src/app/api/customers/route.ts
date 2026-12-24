@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { requireOwnerSession, generateId } from "@/lib/server/auth";
 import { withTransaction } from "@/lib/server/db";
 import { apiError, badRequest } from "@/lib/server/http";
+import { getIdempotentReplay, readIdempotencyKey, saveIdempotentReplay } from "@/lib/server/idempotency";
 import { assertAadhaarAllowed } from "@/lib/server/ledger";
-import { mapCustomerRow, mapLoanRow } from "@/lib/server/mappers";
+import { mapLoanRow, mapPublicCustomerRow } from "@/lib/server/mappers";
 import { getIsoWeekLabel } from "@/lib/domain/dates";
 import { calculateLoanTotals, calculateStandardProcessingFee } from "@/lib/domain/loans";
 import { customerWithLoanCreateSchema } from "@/lib/domain/validation";
@@ -11,9 +12,12 @@ import { customerWithLoanCreateSchema } from "@/lib/domain/validation";
 export async function POST(req: Request) {
   try {
     const { ownerId } = await requireOwnerSession();
+    const idempotencyKey = readIdempotencyKey(req);
     const body = customerWithLoanCreateSchema.parse(await req.json());
 
     const result = await withTransaction(async (client) => {
+      const replay = await getIdempotentReplay(client, ownerId, "customer:create", idempotencyKey);
+      if (replay) return { replay };
       // Lock village to serialize book number assignment
       const vilRes = await client.query(
         `SELECT * FROM villages WHERE id = $1 AND owner_id = $2 FOR UPDATE`,
@@ -136,17 +140,22 @@ export async function POST(req: Request) {
         ]
       );
 
-      return {
-        customer: mapCustomerRow(custRes.rows[0]),
+      const responseBody = {
+        customer: mapPublicCustomerRow(custRes.rows[0]),
         loan: mapLoanRow(loanRes.rows[0]),
       };
+      await saveIdempotentReplay(client, ownerId, "customer:create", idempotencyKey, 201, responseBody);
+      return { responseBody };
     });
 
+    if ("replay" in result && result.replay) {
+      return NextResponse.json(result.replay.body, { status: result.replay.status });
+    }
     if ("error" in result) {
       return badRequest(result.error ?? "Unable to create customer.", result.status);
     }
 
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result.responseBody, { status: 201 });
   } catch (err) {
     return apiError(err);
   }

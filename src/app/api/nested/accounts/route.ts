@@ -7,7 +7,7 @@ import { toDateInputValue } from "@/lib/domain/dates";
 
 const createNestedSchema = z.object({
   email: z.string().trim().email("Enter a valid email address.").max(240),
-  password: z.string().min(6, "Password must be at least 6 characters.").max(128),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
   label: z.string().trim().max(120).optional().default("Vacation Cover"),
   openingFund: z.number().finite().min(0).optional().default(0),
 });

@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
+import { LiveSummaryTable } from "@/components/LiveSummaryTable";
 import { Badge, Button, Card, Modal } from "@/components/ui";
 import {
   formatBookNumber,
@@ -387,6 +388,9 @@ export default function DashboardPage() {
           </Link>
         </div>
       )}
+
+      {/* Live Summary Table (paginated & visibility-aware auto-refresh) */}
+      <LiveSummaryTable />
 
       {/* Smart Insights Strip */}
       <Card className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">

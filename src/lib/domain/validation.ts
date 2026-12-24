@@ -27,7 +27,7 @@ export function validateOptionalAadhaar(raw: string): { ok: true; digits: string
 
 export function positiveAmountSchema(label: string) {
   return z
-    .number({ invalid_type_error: `${label} must be a positive number.` })
+    .number({ error: `${label} must be a positive number.` })
     .finite(`${label} must be a positive number.`)
     .gt(0, `${label} must be a positive number.`);
 }

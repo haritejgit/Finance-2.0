@@ -4,8 +4,10 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   BarChart3,
   Bot,
+  CloudOff,
   DatabaseBackup,
   FileSpreadsheet,
   History,
@@ -13,16 +15,31 @@ import {
   Lightbulb,
   MapPin,
   Menu,
+  RefreshCw,
   Settings,
   ShieldBan,
   Users,
   Wallet,
+  WifiOff,
   X,
 } from "lucide-react";
 import { useApp } from "./AppProviders";
+import { formatINR } from "@/lib/domain";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { workspace, authChecked, t } = useApp();
+  const {
+    workspace,
+    authChecked,
+    workspaceError,
+    workspaceLoading,
+    refreshWorkspace,
+    isOnline,
+    pendingPayments,
+    syncingPending,
+    syncPendingPayments,
+    removePendingPayment,
+    t,
+  } = useApp();
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -35,15 +52,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authChecked) return;
-    if (!workspace && !isAuthPage) {
+    if (!workspace && !workspaceError && !isAuthPage) {
       router.replace("/auth");
     } else if (workspace && isAuthPage) {
       router.replace("/");
     }
-  }, [authChecked, workspace, isAuthPage, router]);
+  }, [authChecked, workspace, workspaceError, isAuthPage, router]);
 
   if (isAuthPage) {
     return <>{children}</>;
+  }
+
+  if (authChecked && !workspace && workspaceError) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--bg)] p-6">
+        <div className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-lg">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+            <CloudOff className="h-6 w-6" />
+          </div>
+          <h1 className="text-lg font-semibold">Connection Unavailable</h1>
+          <p className="text-sm text-[var(--text-muted)]">{workspaceError}</p>
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void refreshWorkspace()}
+              disabled={workspaceLoading}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${workspaceLoading ? "animate-spin" : ""}`} />
+              Retry Connection
+            </button>
+            <Link
+              href="/auth"
+              className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-medium hover:bg-[var(--surface-muted)]"
+            >
+              Sign in screen
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!authChecked || !workspace) {
@@ -166,14 +214,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <span className="text-sm font-bold tracking-tight">{t("appName")}</span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text)] hover:bg-[var(--surface-muted)]"
-          aria-label="Open menu"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {!isOnline && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+              <WifiOff className="h-3 w-3" />
+              Offline
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text)] hover:bg-[var(--surface-muted)]"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
       {/* Mobile Slide-Over Menu Drawer */}
@@ -233,7 +289,72 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10">
-        <div className="mx-auto w-full max-w-6xl px-3.5 py-4 sm:px-6 md:px-8 md:py-6">{children}</div>
+        <div className="mx-auto w-full max-w-6xl space-y-4 px-3.5 py-4 sm:px-6 md:px-8 md:py-6">
+          {/* Weak-Network / Pending Offline Queue Status Banners */}
+          {(!isOnline || workspaceError) && (
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+              <span className="flex items-center gap-2">
+                <WifiOff className="h-4 w-4 shrink-0" />
+                {!isOnline
+                  ? "You are offline. Cached screen shown — new payments can be queued locally until reconnected."
+                  : `Sync warning: ${workspaceError} Showing last saved data.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshWorkspace()}
+                disabled={workspaceLoading || !isOnline}
+                className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {workspaceLoading ? "Syncing…" : "Retry"}
+              </button>
+            </div>
+          )}
+
+          {pendingPayments.length > 0 && (
+            <div className="no-print space-y-2 rounded-2xl border border-amber-400 bg-amber-50/90 p-3.5 text-xs dark:border-amber-700 dark:bg-amber-950/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  Pending Sync ({pendingPayments.length}) — Not confirmed on server yet
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void syncPendingPayments()}
+                  disabled={syncingPending || !isOnline}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1 font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingPending ? "animate-spin" : ""}`} />
+                  {syncingPending ? "Syncing…" : "Sync Now"}
+                </button>
+              </div>
+              <div className="divide-y divide-amber-200/70 dark:divide-amber-800/60">
+                {pendingPayments.map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                    <div>
+                      <span className="font-semibold">{item.customerName}</span>{" "}
+                      <span className="tabular-nums font-bold">{formatINR(item.amount)}</span>{" "}
+                      <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                        Pending {item.mode}
+                      </span>
+                      {item.lastError && (
+                        <div className="text-[11px] text-red-700 dark:text-red-300">{item.lastError}</div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removePendingPayment(item.id)}
+                      className="rounded px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-200/60 dark:text-amber-200"
+                    >
+                      Discard
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {children}
+        </div>
       </main>
 
       {/* Mobile Bottom Navigation (44px+ hit targets + safe area) */}

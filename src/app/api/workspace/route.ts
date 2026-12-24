@@ -4,11 +4,11 @@ import { withTransaction } from "@/lib/server/db";
 import { apiError } from "@/lib/server/http";
 import { runAutoDuesIfNeeded } from "@/lib/server/ledger";
 import {
-  mapCustomerRow,
   mapExpenseRow,
   mapInvestmentRow,
   mapLoanRow,
   mapPaymentRow,
+  mapPublicCustomerRow,
   mapVillageRow,
 } from "@/lib/server/mappers";
 import { computeWallets } from "@/lib/domain/wallets";
@@ -95,7 +95,7 @@ export async function GET() {
       ]);
 
       const villages = villagesRes.rows.map(mapVillageRow);
-      const customers = customersRes.rows.map(mapCustomerRow);
+      const customers = customersRes.rows.map(mapPublicCustomerRow);
       const loans = loansRes.rows.map(mapLoanRow);
       const payments = paymentsRes.rows.map(mapPaymentRow);
       const expenses = expensesRes.rows.map(mapExpenseRow);

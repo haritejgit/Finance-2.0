@@ -3,7 +3,7 @@ import { requireOwnerSession, requireSession } from "@/lib/server/auth";
 import { query, withTransaction } from "@/lib/server/db";
 import { apiError, badRequest } from "@/lib/server/http";
 import { assertAadhaarAllowed, reconcileLoanInTx } from "@/lib/server/ledger";
-import { mapCustomerRow, mapLoanRow, mapPaymentRow, mapVillageRow } from "@/lib/server/mappers";
+import { mapLoanRow, mapPaymentRow, mapPublicCustomerRow, mapVillageRow } from "@/lib/server/mappers";
 import { calculateLoanTotals, calculateCreditScore, selectCurrentLoan } from "@/lib/domain/loans";
 import { customerUpdateSchema } from "@/lib/domain/validation";
 
@@ -20,7 +20,8 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     if (custRes.rows.length === 0) {
       return badRequest("Customer not found.", 404);
     }
-    const customer = mapCustomerRow(custRes.rows[0]);
+    const rawCustomer = mapPublicCustomerRow(custRes.rows[0]);
+    const customer = rawCustomer;
 
     const [villageRes, allVillagesRes, loansRes, paymentsRes] = await Promise.all([
       query(`SELECT * FROM villages WHERE id = $1 AND owner_id = $2 LIMIT 1`, [customer.villageId, ownerId]),
@@ -65,9 +66,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       if (custRes.rows.length === 0) {
         return { error: "Customer not found.", status: 404 as const };
       }
-      const existing = mapCustomerRow(custRes.rows[0]);
+      const existing = mapPublicCustomerRow(custRes.rows[0]);
+      const existingRawAadhaar = String(custRes.rows[0].aadhaar ?? "");
 
-      if (body.aadhaar !== undefined && body.aadhaar !== existing.aadhaar) {
+      if (body.aadhaar !== undefined && body.aadhaar !== existingRawAadhaar) {
         const aadhaarErr = await assertAadhaarAllowed(client, ownerId, body.aadhaar, id);
         if (aadhaarErr) {
           return { error: aadhaarErr, status: 400 as const };
@@ -118,7 +120,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
           body.name ?? existing.name,
           body.phone ?? existing.phone,
           body.altPhone ?? existing.altPhone,
-          body.aadhaar ?? existing.aadhaar,
+          body.aadhaar !== undefined ? body.aadhaar : existingRawAadhaar,
           body.locationDesc ?? existing.locationDesc,
           nextLat,
           nextLng,
@@ -173,7 +175,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       }
 
       return {
-        customer: mapCustomerRow(updatedCustRes.rows[0]),
+        customer: mapPublicCustomerRow(updatedCustRes.rows[0]),
         loan: updatedLoan,
       };
     });

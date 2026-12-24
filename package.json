@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test:domain": "node --experimental-strip-types --test src/lib/domain/__tests__/*.test.ts",
+    "test:domain": "node --experimental-strip-types --test src/lib/domain/__tests__/domain.test.ts",
+    "test:integration": "node --experimental-strip-types --test src/lib/domain/__tests__/security.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/domain/__tests__/*.test.ts",
     "db:migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
@@ -24,9 +26,8 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tailwind-merge": "^3.7.3",
-    "xlsx": "^0.18.5",
-    "xlsx-js-style": "^1.2.0",
-    "zod": "^3.25.0"
+    "write-excel-file": "^4.1.23",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.7",

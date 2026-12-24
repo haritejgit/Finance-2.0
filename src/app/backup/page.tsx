@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import * as XLSX from "xlsx";
 import { DatabaseBackup, Download, FileSpreadsheet, Flame, Upload } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
 import { apiFetch } from "@/lib/client/api";
@@ -114,21 +113,50 @@ export default function BackupPage() {
     }
   }
 
-  function handleExportWholeExcel() {
+  async function handleExportWholeExcel() {
     if (!workspace) return;
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(workspace.villages), "Villages");
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(workspace.customers.filter((c) => !c.isBlockedTombstone)),
-      "Customers"
-    );
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(workspace.loans), "Loans");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(workspace.payments), "Payments");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(workspace.investments), "Investments");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(workspace.expenses), "Expenses");
-    XLSX.writeFile(wb, `karthikeya-export-${new Date().toISOString().slice(0, 10)}.xlsx`);
-    toast("Spreadsheet exported (private wallet fields excluded).", "success");
+    const { default: writeXlsxFile } = await import("write-excel-file/browser");
+    type ExcelSheet = import("write-excel-file/browser").Sheet<Blob>;
+
+    const toSheet = (sheetName: string, rows: Array<Record<string, unknown>>): ExcelSheet => {
+      if (rows.length === 0) {
+        return { sheet: sheetName, data: [[{ value: "No records", type: String }]] };
+      }
+      const keys = Object.keys(rows[0]);
+      return {
+        sheet: sheetName,
+        data: [
+          keys.map((k) => ({ value: k, type: String, fontWeight: "bold" as const, backgroundColor: "#E2E8F0" })),
+          ...rows.map((r) =>
+            keys.map((k) => {
+              const v = r[k];
+              if (typeof v === "number" && Number.isFinite(v)) return { value: v, type: Number };
+              if (typeof v === "boolean") return { value: v, type: Boolean };
+              if (v === null || v === undefined) return { value: "", type: String };
+              return { value: typeof v === "object" ? JSON.stringify(v) : String(v), type: String };
+            })
+          ),
+        ],
+        columns: keys.map(() => ({ width: 18 })),
+      };
+    };
+
+    const sheets: ExcelSheet[] = [
+      toSheet("Villages", workspace.villages as unknown as Array<Record<string, unknown>>),
+      toSheet(
+        "Customers",
+        workspace.customers
+          .filter((c) => !c.isBlockedTombstone)
+          .map((c) => ({ ...c })) as unknown as Array<Record<string, unknown>>
+      ),
+      toSheet("Loans", workspace.loans as unknown as Array<Record<string, unknown>>),
+      toSheet("Payments", workspace.payments as unknown as Array<Record<string, unknown>>),
+      toSheet("Investments", workspace.investments as unknown as Array<Record<string, unknown>>),
+      toSheet("Expenses", workspace.expenses as unknown as Array<Record<string, unknown>>),
+    ];
+
+    await writeXlsxFile(sheets).toFile(`karthikeya-export-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast("Spreadsheet exported (private wallet fields & raw Aadhaar excluded).", "success");
   }
 
   return (
