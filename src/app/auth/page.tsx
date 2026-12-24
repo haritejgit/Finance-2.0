@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { CheckCircle2, Globe, Lock, Mail, Moon, Sun, UserPlus } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { firebaseSendResetEmail, firebaseSignIn, firebaseSignUp } from "@/lib/firebase/backend";
 import { Button, Card, Field, inputClass } from "@/components/ui";
 
 type AuthTab = "signin" | "register" | "reset" | "nested";
@@ -18,81 +18,38 @@ function AuthContent() {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [devVerifyUrl, setDevVerifyUrl] = useState<string | null>(null);
-  const [devResetUrl, setDevResetUrl] = useState<string | null>(null);
 
-  const verifyTokenParam = params.get("verify");
-  const resetTokenParam = params.get("reset");
+  const verifiedParam = params.get("verified");
 
   useEffect(() => {
-    if (!verifyTokenParam) return;
-    let active = true;
-    (async () => {
-      try {
-        const res = await apiFetch<{ message: string; email?: string }>("/api/auth/verify", {
-          method: "POST",
-          body: JSON.stringify({ token: verifyTokenParam }),
-        });
-        if (!active) return;
-        setInfo(res.message);
-        setError(null);
-        if (res.email) setEmail(res.email);
-        setTab("signin");
-        toast(res.message, "success");
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : "Verification failed.");
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [verifyTokenParam, toast]);
+    if (verifiedParam === "1") {
+      setInfo("Email verified. Please sign in to continue.");
+      toast("Email verified.", "success");
+    }
+  }, [verifiedParam, toast]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setInfo(null);
-    setDevVerifyUrl(null);
-    setDevResetUrl(null);
     setSubmitting(true);
 
     try {
-      if (resetTokenParam) {
-        const res = await apiFetch<{ message: string }>("/api/auth/reset-confirm", {
-          method: "POST",
-          body: JSON.stringify({ token: resetTokenParam, password: newPassword }),
-        });
-        setInfo(res.message);
-        setNewPassword("");
-        router.replace("/auth");
-        setTab("signin");
-      } else if (tab === "signin" || tab === "nested") {
-        await apiFetch("/api/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ email, password, mode: tab === "nested" ? "nested" : "owner" }),
-        });
+      if (tab === "signin" || tab === "nested") {
+        await firebaseSignIn(email, password);
         await refreshWorkspace();
         router.replace("/");
       } else if (tab === "register") {
-        const res = await apiFetch<{ message: string; verificationUrl?: string }>("/api/auth/register", {
-          method: "POST",
-          body: JSON.stringify({ displayName, email, password }),
-        });
-        setInfo(res.message);
-        if (res.verificationUrl) setDevVerifyUrl(res.verificationUrl);
-        setPassword("");
+        await firebaseSignUp(email, password, displayName);
+        await refreshWorkspace();
+        toast("Account created! A verification email was sent to your inbox.", "success");
+        router.replace("/");
       } else if (tab === "reset") {
-        const res = await apiFetch<{ message: string; resetUrl?: string }>("/api/auth/reset-request", {
-          method: "POST",
-          body: JSON.stringify({ email }),
-        });
-        setInfo(res.message);
-        if (res.resetUrl) setDevResetUrl(res.resetUrl);
+        await firebaseSendResetEmail(email);
+        setInfo("Password reset link sent to your email inbox. Check Spam/Promotions if not visible.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
@@ -137,34 +94,32 @@ function AuthContent() {
         </div>
 
         <Card className="p-6">
-          {!resetTokenParam && (
-            <div className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-medium">
-              {(
-                [
-                  { id: "signin", label: t("signIn") },
-                  { id: "register", label: t("createAccount") },
-                  { id: "nested", label: t("nestedSignIn") },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setTab(item.id);
-                    setError(null);
-                    setInfo(null);
-                  }}
-                  className={`rounded-lg px-2 py-2 transition-colors ${
-                    tab === item.id
-                      ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-muted)] p-1 text-xs font-medium">
+            {(
+              [
+                { id: "signin", label: t("signIn") },
+                { id: "register", label: t("createAccount") },
+                { id: "nested", label: t("nestedSignIn") },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setError(null);
+                  setInfo(null);
+                }}
+                className={`rounded-lg px-2 py-2 transition-colors ${
+                  tab === item.id
+                    ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
           {error && (
             <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
@@ -173,55 +128,13 @@ function AuthContent() {
           )}
 
           {info && (
-            <div className="mb-4 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200">
-              <div className="flex items-start gap-2">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{info}</span>
-              </div>
-              {devVerifyUrl && (
-                <div className="pt-1">
-                  <a
-                    href={devVerifyUrl}
-                    className="inline-flex items-center rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    {t("verifyEmailNow")}
-                  </a>
-                </div>
-              )}
-              {devResetUrl && (
-                <div className="pt-1">
-                  <a
-                    href={devResetUrl}
-                    className="inline-flex items-center rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    Open password reset link
-                  </a>
-                </div>
-              )}
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{info}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {resetTokenParam ? (
-              <>
-                <h2 className="text-base font-semibold">{t("resetPassword")}</h2>
-                <Field label={t("newPassword")}>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className={inputClass}
-                    placeholder="••••••••"
-                  />
-                </Field>
-                <Button type="submit" variant="cash" className="w-full" disabled={submitting}>
-                  {submitting ? t("loading") : t("save")}
-                </Button>
-              </>
-            ) : (
-              <>
                 {tab === "register" && (
                   <Field label={t("fullName")}>
                     <input
@@ -308,8 +221,6 @@ function AuthContent() {
                     </button>
                   )}
                 </div>
-              </>
-            )}
           </form>
         </Card>
       </div>

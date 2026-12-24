@@ -1,0 +1,615 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Karthikeya Finance 2.0 — kfinance-v2)
+// ===============================================================
+//
+// Collection: profiles/{uid}
+//   Owner PII + private wallet settings (readable/writable ONLY by uid or managing owner for nested).
+//   Fields:
+//     - email: string (1..240)
+//     - role: 'owner' | 'nested' (IMMUTABLE)
+//     - parentOwnerId: string | null (null for owner, ownerUid for nested; IMMUTABLE)
+//     - active: bool
+//     - displayName: string (0..160)
+//     - accountNotes: string (0..20000)
+//     - cashOpeningBalance: number (>= 0)
+//     - phonepeOpeningBalance: number (>= 0)
+//     - walletOpeningDate: number | null
+//     - createdAt: number (IMMUTABLE)
+//     - updatedAt: number
+//
+// Collection: villages/{villageId}
+//   Fields: ownerId (string, IMMUTABLE), name (string 1..120), dayOfWeek (string 1..20),
+//           shift ('Morning'|'Evening'), routeHistory (list <= 100), createdAt (number, IMMUTABLE), updatedAt (number)
+//
+// Collection: customers/{customerId}
+//   Fields: ownerId (string, IMMUTABLE), villageId (string 1..80), numericalId (int >= 0 | null),
+//           name (string 1..160), phone (string 0..24), altPhone (string 0..24), aadhaar (string 0..20),
+//           locationDesc (string 0..300), latitude (number -90..90 | null), longitude (number -180..180 | null),
+//           idDocSubmitted (bool), photoSubmitted (bool), chequeRequired (bool), chequeSubmitted (bool),
+//           coBorrowerName (string 0..160), coBorrowerId (number >= 0 | null), active (bool),
+//           isBlockedTombstone (bool), createdAt (number, IMMUTABLE), updatedAt (number),
+//           cycleStartDay (int 0..6), villageHistory (list <= 100), moveMeta (map | null),
+//           customRecommendedAmount (int 1..50000000 | null), renewalRevision (int >= 0)
+//
+// Collection: loans/{loanId}
+//   Fields: ownerId (string, IMMUTABLE), customerId (string 1..80, IMMUTABLE), principal (number > 0),
+//           interest (number >= 0), totalPayable (number >= 0), balance (number >= 0), startDate (number >= 0),
+//           status ('ACTIVE'|'CLOSED'|'RENEWED'), disbursementMode ('CASH'|'PHONE'), paymentMode ('CASH'|'PHONE'),
+//           processingFeeCharged (bool | null), processingFeeAmount (number >= 0 | null),
+//           createdAt (number, IMMUTABLE), updatedAt (number)
+//
+// Collection: payments/{paymentId}
+//   Fields: ownerId (string, IMMUTABLE), loanId (string 1..80), customerId (string 1..80),
+//           amount (number >= 0), date (number >= 0), weekNumber (int >= 0),
+//           paymentType ('REGULAR'|'DUE'|'RENEWAL_CLOSURE'), paymentMode ('CASH'|'PHONE'),
+//           type ('CASH'|'PHONE'|'DUE'), notes (string 0..500), nestedUserId (string | null),
+//           autoDue (bool), idempotencyKey (string | null), createdAt (number, IMMUTABLE), updatedAt (number)
+//
+// Collections (Owner-only private finance & config):
+//   expenses/{expenseId}, investments/{investmentId}, investmentPlans/{planId},
+//   cashflowSettings/{ownerId}, blockedIdentities/{docId}, appMeta/{docId}, idempotencyKeys/{docId}
+//
+// Collections (Nested collector delegation):
+//   nestedAccounts/{nestedUid}, nestedTempCustomers/{tempId},
+//   nestedStagingTransactions/{stgId}, nestedStagingExpenses/{expId}, balancingFunds/{fundId}
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/profiles/$(uid);
+    }
+
+    function hasProfile(uid) {
+      return exists(profilePath(uid));
+    }
+
+    function callerProfile() {
+      return get(profilePath(request.auth.uid)).data;
+    }
+
+    function isOwnerUser(ownerId) {
+      return isAuthenticated() &&
+        request.auth.uid == ownerId &&
+        (!hasProfile(request.auth.uid) || callerProfile().role == 'owner');
+    }
+
+    function isActiveNestedOf(ownerId) {
+      return isAuthenticated() &&
+        hasProfile(request.auth.uid) &&
+        callerProfile().role == 'nested' &&
+        callerProfile().active == true &&
+        callerProfile().parentOwnerId == ownerId;
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptNullableStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function validOptNullableNum(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null ||
+        (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function validMode(val) {
+      return val in ['CASH', 'PHONE'];
+    }
+
+    function ownerImmutableOnUpdate() {
+      return request.resource.data.ownerId == resource.data.ownerId &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidOwnerProfile(data) {
+      return data.keys().hasOnly([
+          'id', 'email', 'role', 'parentOwnerId', 'active', 'displayName',
+          'accountNotes', 'cashOpeningBalance', 'phonepeOpeningBalance',
+          'walletOpeningDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['email', 'role', 'active', 'displayName', 'accountNotes', 'cashOpeningBalance', 'phonepeOpeningBalance', 'createdAt', 'updatedAt']) &&
+        validStr(data.email, 3, 240) &&
+        data.role == 'owner' &&
+        (!('parentOwnerId' in data) || data.parentOwnerId == null) &&
+        data.active is bool &&
+        validStr(data.displayName, 0, 160) &&
+        validStr(data.accountNotes, 0, 20000) &&
+        data.cashOpeningBalance is number && data.cashOpeningBalance >= 0 && data.cashOpeningBalance <= 1000000000000 &&
+        data.phonepeOpeningBalance is number && data.phonepeOpeningBalance >= 0 && data.phonepeOpeningBalance <= 1000000000000 &&
+        (!('walletOpeningDate' in data) || data.walletOpeningDate == null || (data.walletOpeningDate is number && data.walletOpeningDate >= 0)) &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidNestedProfile(data) {
+      return data.keys().hasOnly([
+          'id', 'email', 'role', 'parentOwnerId', 'active', 'displayName',
+          'accountNotes', 'cashOpeningBalance', 'phonepeOpeningBalance',
+          'walletOpeningDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['email', 'role', 'parentOwnerId', 'active', 'displayName', 'createdAt', 'updatedAt']) &&
+        validStr(data.email, 3, 240) &&
+        data.role == 'nested' &&
+        validStr(data.parentOwnerId, 1, 128) &&
+        data.active is bool &&
+        validStr(data.displayName, 0, 160) &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidVillage(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'name', 'dayOfWeek', 'shift', 'routeHistory', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['ownerId', 'name', 'dayOfWeek', 'shift', 'routeHistory', 'createdAt', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.name, 1, 120) &&
+        validStr(data.dayOfWeek, 1, 20) &&
+        data.shift in ['Morning', 'Evening'] &&
+        data.routeHistory is list && data.routeHistory.size() <= 100 &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'villageId', 'numericalId', 'name', 'phone', 'altPhone', 'aadhaar',
+          'locationDesc', 'latitude', 'longitude', 'idDocSubmitted', 'photoSubmitted',
+          'chequeRequired', 'chequeSubmitted', 'coBorrowerName', 'coBorrowerId', 'active',
+          'isBlockedTombstone', 'createdAt', 'updatedAt', 'cycleStartDay', 'villageHistory',
+          'moveMeta', 'customRecommendedAmount', 'renewalRevision'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'villageId', 'name', 'phone', 'active', 'isBlockedTombstone', 'createdAt', 'updatedAt', 'cycleStartDay', 'renewalRevision']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.villageId, 1, 80) &&
+        validStr(data.name, 1, 160) &&
+        validStr(data.phone, 0, 24) &&
+        validOptNullableStr(data, 'altPhone', 24) &&
+        validOptNullableStr(data, 'aadhaar', 20) &&
+        validOptNullableStr(data, 'locationDesc', 300) &&
+        validOptNullableStr(data, 'coBorrowerName', 160) &&
+        (!('numericalId' in data) || data.numericalId == null || (data.numericalId is int && data.numericalId >= 0 && data.numericalId <= 10000000)) &&
+        validOptNullableNum(data, 'latitude', -90, 90) &&
+        validOptNullableNum(data, 'longitude', -180, 180) &&
+        validOptNullableNum(data, 'coBorrowerId', 0, 100000000) &&
+        (!('latitude' in data) || !('longitude' in data) || ((data.latitude == null) == (data.longitude == null))) &&
+        (!('idDocSubmitted' in data) || data.idDocSubmitted is bool) &&
+        (!('photoSubmitted' in data) || data.photoSubmitted is bool) &&
+        (!('chequeRequired' in data) || data.chequeRequired is bool) &&
+        (!('chequeSubmitted' in data) || data.chequeSubmitted is bool) &&
+        data.active is bool &&
+        data.isBlockedTombstone is bool &&
+        data.cycleStartDay is int && data.cycleStartDay >= 0 && data.cycleStartDay <= 6 &&
+        (!('villageHistory' in data) || (data.villageHistory is list && data.villageHistory.size() <= 100)) &&
+        (!('moveMeta' in data) || data.moveMeta == null || data.moveMeta is map) &&
+        (!('customRecommendedAmount' in data) || data.customRecommendedAmount == null ||
+          (data.customRecommendedAmount is int && data.customRecommendedAmount > 0 && data.customRecommendedAmount <= 50000000)) &&
+        data.renewalRevision is int && data.renewalRevision >= 0 &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'customerId', 'principal', 'interest', 'totalPayable', 'balance',
+          'startDate', 'status', 'disbursementMode', 'paymentMode',
+          'processingFeeCharged', 'processingFeeAmount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'customerId', 'principal', 'interest', 'totalPayable', 'balance', 'startDate', 'status', 'disbursementMode', 'paymentMode', 'createdAt', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.customerId, 1, 80) &&
+        data.principal is number && data.principal > 0 && data.principal <= 1000000000000 &&
+        data.interest is number && data.interest >= 0 && data.interest <= 1000000000000 &&
+        data.totalPayable is number && data.totalPayable >= 0 && data.totalPayable <= 1000000000000 &&
+        data.balance is number && data.balance >= 0 && data.balance <= 1000000000000 &&
+        data.startDate is number && data.startDate >= 0 &&
+        data.status in ['ACTIVE', 'CLOSED', 'RENEWED'] &&
+        validMode(data.disbursementMode) &&
+        validMode(data.paymentMode) &&
+        (!('processingFeeCharged' in data) || data.processingFeeCharged == null || data.processingFeeCharged is bool) &&
+        validOptNullableNum(data, 'processingFeeAmount', 0, 1000000000000) &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'loanId', 'customerId', 'amount', 'date', 'weekNumber',
+          'paymentType', 'paymentMode', 'type', 'notes', 'nestedUserId', 'autoDue',
+          'idempotencyKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'loanId', 'customerId', 'amount', 'date', 'weekNumber', 'paymentType', 'paymentMode', 'type', 'autoDue', 'createdAt', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.loanId, 1, 80) &&
+        validStr(data.customerId, 1, 80) &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000000 &&
+        data.date is number && data.date >= 0 &&
+        data.weekNumber is int && data.weekNumber >= 0 && data.weekNumber <= 10000 &&
+        data.paymentType in ['REGULAR', 'DUE', 'RENEWAL_CLOSURE'] &&
+        validMode(data.paymentMode) &&
+        data.type in ['CASH', 'PHONE', 'DUE'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        validOptNullableStr(data, 'nestedUserId', 128) &&
+        validOptNullableStr(data, 'idempotencyKey', 128) &&
+        data.autoDue is bool &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'amount', 'date', 'description', 'mode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['ownerId', 'amount', 'date', 'description', 'mode', 'createdAt', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
+        data.date is number && data.date >= 0 &&
+        validStr(data.description, 1, 500) &&
+        validMode(data.mode) &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidInvestment(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'amount', 'date', 'investorName', 'mode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['ownerId', 'amount', 'date', 'investorName', 'mode', 'createdAt', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
+        data.date is number && data.date >= 0 &&
+        validStr(data.investorName, 0, 160) &&
+        validMode(data.mode) &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidPlan(data) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'currentBalance', 'monthlyContribution',
+          'annualReturnPercent', 'withdrawalStart', 'monthlyWithdrawal',
+          'endDate', 'minimumBalance', 'notes', 'status', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'name', 'currentBalance', 'monthlyContribution', 'annualReturnPercent', 'withdrawalStart', 'monthlyWithdrawal', 'minimumBalance', 'status', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.name, 1, 120) &&
+        data.currentBalance is number && data.currentBalance >= 0 && data.currentBalance <= 1000000000000 &&
+        data.monthlyContribution is number && data.monthlyContribution >= 0 && data.monthlyContribution <= 1000000000000 &&
+        data.annualReturnPercent is number && data.annualReturnPercent >= -99 && data.annualReturnPercent <= 100 &&
+        data.withdrawalStart is number && data.withdrawalStart > 0 &&
+        data.monthlyWithdrawal is number && data.monthlyWithdrawal > 0 && data.monthlyWithdrawal <= 1000000000000 &&
+        (!('endDate' in data) || data.endDate == null || (data.endDate is number && data.endDate >= data.withdrawalStart)) &&
+        data.minimumBalance is number && data.minimumBalance >= 0 && data.minimumBalance <= 1000000000000 &&
+        validOptNullableStr(data, 'notes', 1000) &&
+        data.status in ['active', 'paused'] &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidBlockedIdentity(data) {
+      return data.keys().hasOnly(['ownerId', 'aadhaar', 'reason', 'blockedBy', 'blockedAt']) &&
+        data.keys().hasAll(['ownerId', 'aadhaar', 'reason', 'blockedBy', 'blockedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        data.aadhaar is string && data.aadhaar.matches('^[0-9]{12}$') &&
+        validStr(data.reason, 0, 500) &&
+        validStr(data.blockedBy, 1, 128) &&
+        data.blockedAt is number && data.blockedAt >= 0;
+    }
+
+    function isValidBalancingFund(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'nestedUserId', 'dateKey', 'amount', 'isNested', 'updatedAt']) &&
+        data.keys().hasAll(['ownerId', 'amount', 'isNested', 'updatedAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validOptNullableStr(data, 'nestedUserId', 128) &&
+        validOptNullableStr(data, 'dateKey', 16) &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000000 &&
+        data.isNested is bool &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidNestedAccount(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'email', 'label', 'openingFund', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['id', 'ownerId', 'email', 'label', 'openingFund', 'active', 'createdAt', 'updatedAt']) &&
+        validStr(data.id, 1, 128) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.email, 3, 240) &&
+        validStr(data.label, 1, 120) &&
+        data.openingFund is number && data.openingFund >= 0 && data.openingFund <= 1000000000000 &&
+        data.active is bool &&
+        data.createdAt is number && data.createdAt >= 0 &&
+        data.updatedAt is number && data.updatedAt >= 0;
+    }
+
+    function isValidTempCustomer(data) {
+      return data.keys().hasOnly([
+          'id', 'numericalId', 'name', 'phone', 'altPhone', 'aadhaar', 'coBorrowerName', 'coBorrowerId',
+          'locationDesc', 'latitude', 'longitude', 'villageId', 'ownerId', 'nestedUserId',
+          'createdAt', 'active', 'temporary', 'principal', 'processingFeeCharged', 'processingFeeAmount',
+          'disbursementMode', 'realCustomerId', 'realLoanId'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'nestedUserId', 'villageId', 'name', 'principal', 'active', 'temporary', 'createdAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.nestedUserId, 1, 128) &&
+        validStr(data.villageId, 1, 80) &&
+        validStr(data.name, 1, 160) &&
+        validOptNullableStr(data, 'phone', 24) &&
+        validOptNullableStr(data, 'altPhone', 24) &&
+        validOptNullableStr(data, 'aadhaar', 20) &&
+        validOptNullableStr(data, 'coBorrowerName', 160) &&
+        validOptNullableStr(data, 'locationDesc', 300) &&
+        validOptNullableNum(data, 'latitude', -90, 90) &&
+        validOptNullableNum(data, 'longitude', -180, 180) &&
+        data.principal is number && data.principal > 0 && data.principal <= 1000000000000 &&
+        data.active is bool &&
+        data.temporary is bool &&
+        validOptNullableStr(data, 'realCustomerId', 80) &&
+        validOptNullableStr(data, 'realLoanId', 80) &&
+        data.createdAt is number && data.createdAt >= 0;
+    }
+
+    function isValidStagingTx(data) {
+      return data.keys().hasOnly([
+          'id', 'ownerId', 'nestedUserId', 'customerId', 'customerName', 'amount', 'date',
+          'type', 'notes', 'exported', 'processingFeeCharged', 'processingFeeAmount', 'createdAt'
+        ]) &&
+        data.keys().hasAll(['ownerId', 'nestedUserId', 'customerId', 'customerName', 'amount', 'date', 'type', 'exported', 'createdAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.nestedUserId, 1, 128) &&
+        validStr(data.customerId, 1, 120) &&
+        validStr(data.customerName, 0, 160) &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000000 &&
+        data.date is number && data.date >= 0 &&
+        data.type in ['payment', 'DUE', 'RENEWAL_CLOSURE', 'RENEWAL_DISBURSEMENT'] &&
+        validOptNullableStr(data, 'notes', 1000) &&
+        data.exported is bool &&
+        data.createdAt is number && data.createdAt >= 0;
+    }
+
+    function isValidStagingExpense(data) {
+      return data.keys().hasOnly(['id', 'ownerId', 'nestedUserId', 'amount', 'date', 'note', 'createdAt']) &&
+        data.keys().hasAll(['ownerId', 'nestedUserId', 'amount', 'date', 'note', 'createdAt']) &&
+        validStr(data.ownerId, 1, 128) &&
+        validStr(data.nestedUserId, 1, 128) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000000 &&
+        data.date is number && data.date >= 0 &&
+        validStr(data.note, 0, 1000) &&
+        data.createdAt is number && data.createdAt >= 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Profiles store owner PII & private wallet opening snapshots:
+    // Strictly isolated so nested collectors can NEVER read owner profiles.
+    match /profiles/{uid} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == uid ||
+        (resource.data.role == 'nested' && resource.data.parentOwnerId == request.auth.uid)
+      );
+
+      allow create: if isAuthenticated() && (
+        (request.auth.uid == uid && isValidOwnerProfile(request.resource.data)) ||
+        (request.auth.uid != uid &&
+         request.resource.data.parentOwnerId == request.auth.uid &&
+         isOwnerUser(request.auth.uid) &&
+         isValidNestedProfile(request.resource.data))
+      );
+
+      allow update: if isAuthenticated() && (
+        (request.auth.uid == uid &&
+         resource.data.role == 'owner' &&
+         request.resource.data.role == resource.data.role &&
+         request.resource.data.createdAt == resource.data.createdAt &&
+         isValidOwnerProfile(request.resource.data)) ||
+        (resource.data.role == 'nested' &&
+         resource.data.parentOwnerId == request.auth.uid &&
+         isOwnerUser(request.auth.uid) &&
+         request.resource.data.role == 'nested' &&
+         request.resource.data.parentOwnerId == resource.data.parentOwnerId &&
+         request.resource.data.createdAt == resource.data.createdAt &&
+         isValidNestedProfile(request.resource.data))
+      );
+
+      allow delete: if isOwnerUser(request.auth.uid) &&
+        resource.data.role == 'nested' &&
+        resource.data.parentOwnerId == request.auth.uid;
+    }
+
+    match /villages/{villageId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || isActiveNestedOf(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidVillage(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) && ownerImmutableOnUpdate() && isValidVillage(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /customers/{customerId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || isActiveNestedOf(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidCustomer(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) && ownerImmutableOnUpdate() && isValidCustomer(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /loans/{loanId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || isActiveNestedOf(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidLoan(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) &&
+        ownerImmutableOnUpdate() &&
+        request.resource.data.customerId == resource.data.customerId &&
+        isValidLoan(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || isActiveNestedOf(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidPayment(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) &&
+        ownerImmutableOnUpdate() &&
+        isValidPayment(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    // Owner-only private operational & financial collections
+    match /expenses/{expenseId} {
+      allow read: if isOwnerUser(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidExpense(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) && ownerImmutableOnUpdate() && isValidExpense(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /investments/{investmentId} {
+      allow read: if isOwnerUser(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidInvestment(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) && ownerImmutableOnUpdate() && isValidInvestment(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /investmentPlans/{planId} {
+      allow read: if isOwnerUser(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidPlan(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        isValidPlan(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /cashflowSettings/{ownerDocId} {
+      allow read: if isOwnerUser(ownerDocId);
+      allow create, update: if isOwnerUser(ownerDocId) &&
+        request.resource.data.keys().hasOnly(['ownerId', 'minimumCashReserve', 'updatedAt']) &&
+        request.resource.data.ownerId == ownerDocId &&
+        request.resource.data.minimumCashReserve is number &&
+        request.resource.data.minimumCashReserve >= 0 &&
+        request.resource.data.minimumCashReserve <= 1000000000000 &&
+        request.resource.data.updatedAt is number;
+      allow delete: if isOwnerUser(ownerDocId);
+    }
+
+    match /blockedIdentities/{docId} {
+      allow read: if isOwnerUser(resource.data.ownerId);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidBlockedIdentity(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        isValidBlockedIdentity(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /appMeta/{docId} {
+      allow read: if isOwnerUser(resource.data.ownerId);
+      allow create, update: if isOwnerUser(request.resource.data.ownerId) &&
+        request.resource.data.keys().hasOnly(['ownerId', 'key', 'value', 'updatedAt']) &&
+        validStr(request.resource.data.ownerId, 1, 128) &&
+        validStr(request.resource.data.key, 1, 80) &&
+        validStr(request.resource.data.value, 0, 500) &&
+        request.resource.data.updatedAt is number;
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    // Balancing funds (owner sees all; active nested collector sees/updates own nested fund)
+    match /balancingFunds/{fundId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) &&
+        resource.data.isNested == true &&
+        resource.data.nestedUserId == request.auth.uid
+      );
+      allow create: if isValidBalancingFund(request.resource.data) && (
+        isOwnerUser(request.resource.data.ownerId) ||
+        (isActiveNestedOf(request.resource.data.ownerId) &&
+         request.resource.data.isNested == true &&
+         request.resource.data.nestedUserId == request.auth.uid)
+      );
+      allow update: if isValidBalancingFund(request.resource.data) &&
+        request.resource.data.ownerId == resource.data.ownerId && (
+        isOwnerUser(resource.data.ownerId) ||
+        (isActiveNestedOf(resource.data.ownerId) &&
+         resource.data.isNested == true &&
+         resource.data.nestedUserId == request.auth.uid &&
+         request.resource.data.isNested == true &&
+         request.resource.data.nestedUserId == request.auth.uid)
+      );
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /nestedAccounts/{nestedUid} {
+      allow read: if isOwnerUser(resource.data.ownerId) || (isAuthenticated() && request.auth.uid == nestedUid);
+      allow create: if isOwnerUser(request.resource.data.ownerId) && isValidNestedAccount(request.resource.data);
+      allow update: if isOwnerUser(resource.data.ownerId) &&
+        ownerImmutableOnUpdate() &&
+        request.resource.data.id == resource.data.id &&
+        isValidNestedAccount(request.resource.data);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /nestedTempCustomers/{tempId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) && resource.data.nestedUserId == request.auth.uid
+      );
+      allow create: if isValidTempCustomer(request.resource.data) &&
+        isActiveNestedOf(request.resource.data.ownerId) &&
+        request.resource.data.nestedUserId == request.auth.uid;
+      allow update: if isValidTempCustomer(request.resource.data) &&
+        ownerImmutableOnUpdate() &&
+        isOwnerUser(resource.data.ownerId);
+      allow delete: if isOwnerUser(resource.data.ownerId);
+    }
+
+    match /nestedStagingTransactions/{stgId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) && resource.data.nestedUserId == request.auth.uid
+      );
+      allow create: if isValidStagingTx(request.resource.data) &&
+        request.resource.data.exported == false &&
+        isActiveNestedOf(request.resource.data.ownerId) &&
+        request.resource.data.nestedUserId == request.auth.uid;
+      allow update: if isValidStagingTx(request.resource.data) &&
+        ownerImmutableOnUpdate() && (
+        isOwnerUser(resource.data.ownerId) ||
+        (isActiveNestedOf(resource.data.ownerId) &&
+         resource.data.nestedUserId == request.auth.uid &&
+         resource.data.exported == false &&
+         request.resource.data.exported == false &&
+         request.resource.data.nestedUserId == resource.data.nestedUserId)
+      );
+      allow delete: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) &&
+        resource.data.nestedUserId == request.auth.uid &&
+        resource.data.exported == false
+      );
+    }
+
+    match /nestedStagingExpenses/{expId} {
+      allow read: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) && resource.data.nestedUserId == request.auth.uid
+      );
+      allow create: if isValidStagingExpense(request.resource.data) &&
+        isActiveNestedOf(request.resource.data.ownerId) &&
+        request.resource.data.nestedUserId == request.auth.uid;
+      allow update: if isValidStagingExpense(request.resource.data) &&
+        ownerImmutableOnUpdate() && (
+        isOwnerUser(resource.data.ownerId) ||
+        (isActiveNestedOf(resource.data.ownerId) &&
+         resource.data.nestedUserId == request.auth.uid &&
+         request.resource.data.nestedUserId == resource.data.nestedUserId)
+      );
+      allow delete: if isOwnerUser(resource.data.ownerId) || (
+        isActiveNestedOf(resource.data.ownerId) && resource.data.nestedUserId == request.auth.uid
+      );
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

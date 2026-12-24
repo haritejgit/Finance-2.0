@@ -1,9 +1,10 @@
 # Dependencies
 /node_modules
 
-# Next.js / Vercel
+# Next.js / Vercel / Firebase
 /.next/
 /.vercel
+/.firebase/
 /out/
 /build
 

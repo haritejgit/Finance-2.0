@@ -15,6 +15,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
+import { customerHref, villageHref } from "@/lib/client/api";
 import { LiveSummaryTable } from "@/components/LiveSummaryTable";
 import { Badge, Button, Card, Modal } from "@/components/ui";
 import {
@@ -460,7 +461,7 @@ export default function DashboardPage() {
             derived.routeVillages.map(({ village, activeCount, target, paidCount, dueCount }) => (
               <Link
                 key={village.id}
-                href={`/villages/${village.id}`}
+                href={villageHref(village.id)}
                 className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] p-3.5 transition-colors hover:border-blue-400 hover:bg-[var(--surface-muted)]/50"
               >
                 <div className="min-w-0">
@@ -546,7 +547,7 @@ export default function DashboardPage() {
                 {derived.filteredRows.slice(0, 40).map((row) => (
                 <Link
                   key={row.customer.id}
-                  href={`/customers/${row.customer.id}`}
+                  href={customerHref(row.customer.id)}
                   className="flex items-center justify-between gap-3 py-3 hover:opacity-80"
                 >
                   <div className="min-w-0">
@@ -599,7 +600,7 @@ export default function DashboardPage() {
                 return (
                   <Link
                     key={p.id}
-                    href={`/customers/${p.customerId}`}
+                    href={customerHref(p.customerId)}
                     className="flex items-center justify-between gap-3 py-2.5 hover:opacity-80"
                   >
                     <div className="min-w-0">
@@ -640,7 +641,7 @@ export default function DashboardPage() {
               {derived.dueAlerts.map((alert) => (
                 <Link
                   key={alert.loanId}
-                  href={`/customers/${alert.customerId}`}
+                  href={customerHref(alert.customerId)}
                   className="flex items-center justify-between gap-3 py-2.5 hover:opacity-80"
                 >
                   <div className="min-w-0">
@@ -770,7 +771,7 @@ export default function DashboardPage() {
               return (
                 <Link
                   key={loan.id}
-                  href={`/customers/${loan.customerId}`}
+                  href={customerHref(loan.customerId)}
                   onClick={() => setDisbModalOpen(false)}
                   className="flex items-center justify-between gap-3 py-3 hover:opacity-80"
                 >

@@ -14,7 +14,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useApp, type ThemeMode } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { firebaseSignOut } from "@/lib/firebase/backend";
 import { Badge, Button, Card, Field, inputClass } from "@/components/ui";
 import {
   calculateLoanTotals,
@@ -38,7 +38,7 @@ export default function SettingsPage() {
 
   async function handleLogout() {
     try {
-      await apiFetch("/api/auth/logout", { method: "POST" });
+      await firebaseSignOut();
     } catch {
       // ignore
     }

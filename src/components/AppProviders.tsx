@@ -316,7 +316,27 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, [refreshWorkspace, toast]);
 
   useEffect(() => {
-    void refreshWorkspace();
+    let active = true;
+    let unsub: (() => void) | undefined;
+    import("firebase/auth").then(({ onAuthStateChanged }) =>
+      import("@/lib/firebase/config").then(({ getFirebaseAuth }) => {
+        if (!active) return;
+        unsub = onAuthStateChanged(getFirebaseAuth(), (user) => {
+          if (!active) return;
+          if (user) {
+            void refreshWorkspace();
+          } else {
+            setWorkspace(null);
+            setAuthChecked(true);
+            setWorkspaceLoading(false);
+          }
+        });
+      })
+    );
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [refreshWorkspace]);
 
   // Auto-sync queued payments when connectivity returns while authenticated

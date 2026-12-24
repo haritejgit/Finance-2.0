@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { apiFetch, villageHref } from "@/lib/client/api";
 import { Badge, Button, Card, Field, inputClass, Modal } from "@/components/ui";
 import { getLocalWeekdayName } from "@/lib/domain";
 import { WEEKDAYS, type Shift, type Village, type Weekday } from "@/lib/domain/types";
@@ -226,7 +226,7 @@ function RoutesContent() {
 
               <div className="mt-4 border-t border-[var(--border)] pt-3">
                 <Link
-                  href={`/villages/${village.id}`}
+                  href={villageHref(village.id)}
                   className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
                 >
                   Open customers

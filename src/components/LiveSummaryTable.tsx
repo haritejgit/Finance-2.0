@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ChevronLeft, ChevronRight, Clock, RefreshCw } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { apiFetch } from "@/lib/client/api";
+import { apiFetch, customerHref, villageHref } from "@/lib/client/api";
 import {
   Badge,
   Button,
@@ -372,7 +372,7 @@ export function LiveSummaryTable() {
                   {summary.byVillage.map((v) => (
                     <Link
                       key={v.villageId}
-                      href={`/villages/${v.villageId}`}
+                      href={villageHref(v.villageId)}
                       className="block rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 hover:border-blue-400"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -426,7 +426,7 @@ export function LiveSummaryTable() {
                         <TableRow key={v.villageId}>
                           <TableCell className="font-medium">
                             <Link
-                              href={`/villages/${v.villageId}`}
+                              href={villageHref(v.villageId)}
                               className="text-blue-600 hover:underline dark:text-blue-400"
                             >
                               {v.villageName}
@@ -507,7 +507,7 @@ export function LiveSummaryTable() {
                 {summary.recentTransactions.items.map((tx) => (
                   <Link
                     key={tx.id}
-                    href={`/customers/${tx.customerId}`}
+                    href={customerHref(tx.customerId)}
                     className="flex items-center justify-between gap-2 py-2.5 text-sm hover:opacity-80"
                   >
                     <div className="min-w-0">

@@ -1,3 +1,7 @@
+import { ZodError } from "zod";
+import { firebaseApiRouter } from "@/lib/firebase/backend";
+import { BackendHttpError } from "@/lib/firebase/backup";
+
 export interface ApiFetchOptions extends RequestInit {
   timeoutMs?: number;
   retries?: number;
@@ -28,104 +32,42 @@ export function createIdempotencyKey(prefix = "req"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000;
-const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+export function villageHref(villageId: string): string {
+  return `/villages?id=${encodeURIComponent(villageId)}`;
+}
 
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function customerHref(customerId: string): string {
+  return `/customers?id=${encodeURIComponent(customerId)}`;
 }
 
 export async function apiFetch<T>(url: string, init?: ApiFetchOptions): Promise<T> {
-  const method = (init?.method ?? "GET").toUpperCase();
-  const isRead = method === "GET" || method === "HEAD";
-  const maxRetries = init?.retries ?? (isRead ? 2 : 0);
-  const timeoutMs = init?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const controller = new AbortController();
-    const externalSignal = init?.signal;
-
-    const onExternalAbort = () => controller.abort();
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        controller.abort();
-      } else {
-        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-      }
-    }
-
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-
-    try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        ...((init?.headers as Record<string, string> | undefined) ?? {}),
-      };
-      if (init?.idempotencyKey && !isRead) {
-        headers["Idempotency-Key"] = init.idempotencyKey;
-      }
-
-      const res = await fetch(url, {
-        ...init,
-        headers,
-        signal: controller.signal,
-        cache: "no-store",
-      });
-
-      let data: unknown = null;
-      try {
-        data = await res.json();
-      } catch {
-        data = null;
-      }
-
-      if (!res.ok) {
-        if (isRead && RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
-          await wait(350 * 2 ** attempt);
-          continue;
-        }
-        const errMsg =
-          data &&
-          typeof data === "object" &&
-          "error" in data &&
-          typeof (data as { error: unknown }).error === "string"
-            ? (data as { error: string }).error
-            : `Request failed (${res.status})`;
-        throw new ApiError(errMsg, { status: res.status });
-      }
-
-      return data as T;
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-
-      const aborted = err instanceof DOMException && err.name === "AbortError";
-      if (aborted && externalSignal?.aborted && !timedOut) {
-        throw new ApiError("Request cancelled.", { isNetworkError: false, isTimeout: false });
-      }
-
-      const isTransient = timedOut || !aborted || err instanceof TypeError;
-      if (isRead && isTransient && attempt < maxRetries) {
-        await wait(350 * 2 ** attempt);
-        continue;
-      }
-
-      throw new ApiError(
-        timedOut
-          ? "Request timed out on weak network. Please check your connection and try again."
-          : "Network connection error. Please check your signal and try again.",
-        { isNetworkError: true, isTimeout: timedOut }
-      );
-    } finally {
-      clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener("abort", onExternalAbort);
-      }
-    }
+  if (init?.signal?.aborted) {
+    throw new ApiError("Request cancelled.");
   }
 
-  throw new ApiError("Unable to complete request.", { isNetworkError: true });
+  const headers: Record<string, string> = {
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (init?.idempotencyKey) {
+    headers["Idempotency-Key"] = init.idempotencyKey;
+  }
+
+  try {
+    return await firebaseApiRouter<T>(url, { ...init, headers });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof BackendHttpError) {
+      throw new ApiError(err.message, { status: err.status });
+    }
+    if (err instanceof ZodError) {
+      const firstIssue = err.issues[0];
+      throw new ApiError(firstIssue?.message || "Invalid input.", { status: 400 });
+    }
+    const msg = err instanceof Error ? err.message : "Unable to complete request.";
+    const isOffline =
+      typeof navigator !== "undefined" && !navigator.onLine
+        ? true
+        : /unavailable|network|offline|failed to get document because the client is offline/i.test(msg);
+    throw new ApiError(msg, { isNetworkError: isOffline });
+  }
 }

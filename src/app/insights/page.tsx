@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import Link from "next/link";
 import { Lightbulb } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
+import { customerHref } from "@/lib/client/api";
 import { Badge, Card } from "@/components/ui";
 import { computeInsights, formatBookNumber, formatINR } from "@/lib/domain";
 
@@ -88,7 +89,7 @@ export default function InsightsPage() {
             {insights.risks.map((item) => (
               <Link
                 key={item.loanId}
-                href={`/customers/${item.customerId}`}
+                href={customerHref(item.customerId)}
                 className="flex items-center justify-between gap-3 py-3 hover:opacity-80"
               >
                 <div className="min-w-0">
