@@ -4,6 +4,22 @@ const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function getAllowedOrigins(req: NextRequest): Set<string> {
   const allowed = new Set<string>([req.nextUrl.origin]);
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const hostHeader = req.headers.get("host")?.split(",")[0]?.trim();
+  const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+
+  for (const h of [forwardedHost, hostHeader]) {
+    if (!h) continue;
+    const proto = forwardedProto || (h.startsWith("localhost") ? "http" : "https");
+    try {
+      allowed.add(new URL(`${proto}://${h}`).origin);
+      // Cloudflare Tunnel terminates TLS and sets https externally even if proto header is omitted
+      allowed.add(new URL(`https://${h}`).origin);
+    } catch {
+      // ignore malformed host header
+    }
+  }
+
   for (const candidate of [
     process.env.APP_ORIGIN,
     process.env.NEXT_PUBLIC_APP_URL,
