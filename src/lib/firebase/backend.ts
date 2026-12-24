@@ -17,7 +17,6 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -752,8 +751,7 @@ async function handleGetWorkspace(fresh = false) {
           query(
             collection(db, "nestedStagingTransactions"),
             where("ownerId", "==", ownerId),
-            where("exported", "==", false),
-            orderBy("date", "desc")
+            where("exported", "==", false)
           )
         )
       : getDocs(
@@ -843,19 +841,21 @@ async function handleGetWorkspace(fresh = false) {
     wallets,
     radar,
     blockedCount: snapshot.blockedCount,
-    nestedActivity: stagingSnap.docs.map((d) => {
-      const r = d.data();
-      const nestedUid = String(r.nestedUserId ?? "");
-      return {
-        id: d.id,
-        nestedUserId: nestedUid,
-        groupLabel: isOwner ? accountLabels.get(nestedUid) ?? "Nested Account" : "My Staging",
-        customerName: String(r.customerName ?? ""),
-        amount: Number(r.amount ?? 0),
-        date: Number(r.date ?? 0),
-        type: String(r.type ?? "payment"),
-      };
-    }),
+    nestedActivity: stagingSnap.docs
+      .map((d) => {
+        const r = d.data();
+        const nestedUid = String(r.nestedUserId ?? "");
+        return {
+          id: d.id,
+          nestedUserId: nestedUid,
+          groupLabel: isOwner ? accountLabels.get(nestedUid) ?? "Nested Account" : "My Staging",
+          customerName: String(r.customerName ?? ""),
+          amount: Number(r.amount ?? 0),
+          date: Number(r.date ?? 0),
+          type: String(r.type ?? "payment"),
+        };
+      })
+      .sort((a, b) => b.date - a.date),
     tempCustomers: (tempCustSnap?.docs ?? [])
       .map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown>)
       .filter((r) => !r.realCustomerId)
@@ -2803,8 +2803,7 @@ export async function firebaseApiRouter<T>(path: string, init?: RequestInit): Pr
             query(
               collection(db, "nestedStagingTransactions"),
               where("ownerId", "==", ownerId),
-              where("exported", "==", false),
-              orderBy("date", "asc")
+              where("exported", "==", false)
             )
           )
         : await getDocs(
