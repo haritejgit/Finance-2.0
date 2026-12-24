@@ -4,7 +4,14 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { CheckCircle2, Globe, Lock, Mail, Moon, Sun, UserPlus } from "lucide-react";
 import { useApp } from "@/components/AppProviders";
-import { firebaseSendResetEmail, firebaseSignIn, firebaseSignUp } from "@/lib/firebase/backend";
+import {
+  firebaseApplyEmailVerification,
+  firebaseConfirmResetPassword,
+  firebaseSendResetEmail,
+  firebaseSignIn,
+  firebaseSignUp,
+  firebaseVerifyResetCode,
+} from "@/lib/firebase/backend";
 import { Button, Card, Field, inputClass } from "@/components/ui";
 
 type AuthTab = "signin" | "register" | "reset" | "nested";
@@ -18,11 +25,18 @@ function AuthContent() {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [resetEmail, setResetEmail] = useState<string | null>(null);
+  const [resetCodeValid, setResetCodeValid] = useState(false);
+  const [checkingAction, setCheckingAction] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
   const verifiedParam = params.get("verified");
+  const actionMode = params.get("mode");
+  const oobCode = params.get("oobCode");
 
   useEffect(() => {
     if (verifiedParam === "1") {
@@ -31,6 +45,54 @@ function AuthContent() {
     }
   }, [verifiedParam, toast]);
 
+  useEffect(() => {
+    if (!actionMode && !oobCode) return;
+    let active = true;
+
+    (async () => {
+      if (actionMode === "resetPassword" && oobCode) {
+        setCheckingAction(true);
+        setError(null);
+        try {
+          const accountEmail = await firebaseVerifyResetCode(oobCode);
+          if (!active) return;
+          setResetEmail(accountEmail);
+          setEmail(accountEmail);
+          setResetCodeValid(true);
+        } catch {
+          if (!active) return;
+          setResetCodeValid(false);
+          setTab("reset");
+          setError("This password reset link has expired or was already used. Request a fresh link below.");
+        } finally {
+          if (active) setCheckingAction(false);
+        }
+      } else if (actionMode === "verifyEmail" && oobCode) {
+        setCheckingAction(true);
+        setError(null);
+        try {
+          await firebaseApplyEmailVerification(oobCode);
+          if (!active) return;
+          setInfo("Email verified successfully. Please sign in to continue.");
+          toast("Email verified!", "success");
+          router.replace("/auth?verified=1");
+        } catch {
+          if (!active) return;
+          setError("This verification link is invalid or already used. Please sign in normally.");
+        } finally {
+          if (active) setCheckingAction(false);
+        }
+      } else {
+        setTab("reset");
+        setError("This email action link is incomplete or invalid. Enter your email below to send a fresh reset link.");
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [actionMode, oobCode, router, toast]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -38,7 +100,22 @@ function AuthContent() {
     setSubmitting(true);
 
     try {
-      if (tab === "signin" || tab === "nested") {
+      if (actionMode === "resetPassword" && oobCode && resetCodeValid) {
+        if (newPassword.length < 8) {
+          throw new Error("Password must be at least 8 characters.");
+        }
+        if (newPassword !== confirmNewPassword) {
+          throw new Error("Passwords do not match.");
+        }
+        await firebaseConfirmResetPassword(oobCode, newPassword);
+        setNewPassword("");
+        setConfirmNewPassword("");
+        setResetCodeValid(false);
+        setInfo("Password updated! Sign in with your new password below.");
+        toast("Password updated!", "success");
+        setTab("signin");
+        router.replace("/auth");
+      } else if (tab === "signin" || tab === "nested") {
         await firebaseSignIn(email, password);
         await refreshWorkspace();
         router.replace("/");
@@ -135,6 +212,65 @@ function AuthContent() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {checkingAction ? (
+              <div className="py-6 text-center text-sm text-[var(--text-muted)]">Verifying link…</div>
+            ) : actionMode === "resetPassword" && oobCode && resetCodeValid ? (
+              <>
+                <div>
+                  <h2 className="text-base font-semibold">{t("resetPassword")}</h2>
+                  {resetEmail && (
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{resetEmail}</p>
+                  )}
+                </div>
+                <Field label={t("newPassword")}>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-[var(--text-muted)]" />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className={`${inputClass} pl-10`}
+                      placeholder="Minimum 8 characters"
+                    />
+                  </div>
+                </Field>
+                <Field label="Confirm password">
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-[var(--text-muted)]" />
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      className={`${inputClass} pl-10`}
+                      placeholder="Re-enter password"
+                    />
+                  </div>
+                </Field>
+                <Button type="submit" variant="cash" className="w-full" disabled={submitting}>
+                  {submitting ? t("loading") : t("save")}
+                </Button>
+                <div className="flex items-center justify-center pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetCodeValid(false);
+                      setError(null);
+                      router.replace("/auth");
+                    }}
+                    className="font-medium text-[var(--text-muted)] hover:text-[var(--text)] hover:underline"
+                  >
+                    {t("backToSignIn")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
                 {tab === "register" && (
                   <Field label={t("fullName")}>
                     <input
@@ -221,6 +357,8 @@ function AuthContent() {
                     </button>
                   )}
                 </div>
+              </>
+            )}
           </form>
         </Card>
       </div>

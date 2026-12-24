@@ -1,10 +1,13 @@
 import {
+  applyActionCode,
+  confirmPasswordReset,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  verifyPasswordResetCode,
   type User,
 } from "firebase/auth";
 import {
@@ -3403,8 +3406,27 @@ export async function firebaseSignUp(email: string, password: string, displayNam
 
 export async function firebaseSendResetEmail(email: string) {
   const auth = getFirebaseAuth();
-  await sendPasswordResetEmail(auth, email.trim());
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kfinance-v2.web.app";
+  await sendPasswordResetEmail(auth, email.trim(), {
+    url: `${origin}/auth`,
+    handleCodeInApp: false,
+  });
   return { emailSent: true };
+}
+
+export async function firebaseVerifyResetCode(oobCode: string): Promise<string> {
+  const auth = getFirebaseAuth();
+  return await verifyPasswordResetCode(auth, oobCode);
+}
+
+export async function firebaseConfirmResetPassword(oobCode: string, newPassword: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  await confirmPasswordReset(auth, oobCode, newPassword);
+}
+
+export async function firebaseApplyEmailVerification(oobCode: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  await applyActionCode(auth, oobCode);
 }
 
 export async function firebaseResendVerificationEmail() {
@@ -3412,7 +3434,11 @@ export async function firebaseResendVerificationEmail() {
   if (!auth.currentUser) {
     throw new BackendHttpError(401, "Sign in first to resend verification.");
   }
-  await sendEmailVerification(auth.currentUser);
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kfinance-v2.web.app";
+  await sendEmailVerification(auth.currentUser, {
+    url: `${origin}/auth?verified=1`,
+    handleCodeInApp: false,
+  });
   return { emailSent: true };
 }
 
