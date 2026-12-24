@@ -24,7 +24,22 @@
 
 ---
 
-## 3. Exact $0 Deployment Steps (Cloudflare Tunnel + Neon Free)
+## 3. Exact $0 24/7 Cloud Deployment (Render Free + Neon Free — PC Can Stay OFF)
+
+A [render.yaml](render.yaml) Blueprint is already included in the repository root, paired to the **Singapore (`singapore`)** region right next to your Neon Postgres database (`aws-ap-southeast-1`).
+
+1. Go to **https://dashboard.render.com** and sign in with your **GitHub** account (`haritejgit`) — no credit card is required for Render Free Web Services.
+2. Click **New + → Blueprint** (or **New + → Web Service**) and select **`haritejgit/Finance-2.0`** (`main` branch).
+3. Render automatically reads `render.yaml` (`plan: free`, `region: singapore`, `healthCheckPath: /api/health`, `npm ci && NODE_OPTIONS=--max-old-space-size=460 npm run build`, `npx next start -H 0.0.0.0 -p $PORT`).
+4. Paste your **Neon pooled `DATABASE_URL`** when prompted (from Neon Console → `karthikeya-finance` → **Connection Details** → toggle **Pooled connection**, e.g. `ep-...-pooler.ap-southeast-1.aws.neon.tech/...?sslmode=verify-full`).
+5. Click **Apply / Deploy Web Service**.
+6. Once deployed (e.g., `https://karthikeya-finance.onrender.com`), set `APP_ORIGIN` and `NEXT_PUBLIC_APP_URL` in Render → **Environment** to that exact HTTPS URL (or use your custom domain on Cloudflare DNS with **Full (strict)** SSL), then verify `https://<your-render-url>/api/health` returns `200`.
+
+*Note on Render Free behavior:* Free web services spin down after **15 minutes** with zero traffic and take ~30–50 seconds to wake on the first request after idle; Neon Free computes also auto-wake cleanly (`connectionTimeoutMillis: 10000`). Once open in the field, consecutive taps remain fast.
+
+---
+
+## 3b. Alternative: Always-On Home/VPS Node + Cloudflare Tunnel
 
 1. **Database Migrations (Non-destructive):**
    ```powershell

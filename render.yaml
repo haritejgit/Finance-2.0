@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: karthikeya-finance
+    runtime: node
+    region: singapore
+    plan: free
+    branch: main
+    healthCheckPath: /api/health
+    buildCommand: npm ci && NODE_OPTIONS=--max-old-space-size=460 npm run build
+    startCommand: npx next start -H 0.0.0.0 -p $PORT
+    envVars:
+      - key: NODE_VERSION
+        value: "22.15.0"
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=420"
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false

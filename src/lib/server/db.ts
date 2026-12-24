@@ -14,10 +14,11 @@ export function getPool(): Pool {
     const isServerless = Boolean(
       process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
     );
+    const isConstrainedCloud = isServerless || Boolean(process.env.RENDER);
     globalThis.__kfPgPool = new Pool({
       connectionString,
-      max: isServerless ? 3 : 10,
-      idleTimeoutMillis: isServerless ? 10_000 : 30_000,
+      max: isServerless ? 3 : isConstrainedCloud ? 5 : 10,
+      idleTimeoutMillis: isConstrainedCloud ? 10_000 : 30_000,
       connectionTimeoutMillis: 10_000,
     });
   }

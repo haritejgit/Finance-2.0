@@ -23,6 +23,7 @@ function getAllowedOrigins(req: NextRequest): Set<string> {
   for (const candidate of [
     process.env.APP_ORIGIN,
     process.env.NEXT_PUBLIC_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
     process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : undefined,
