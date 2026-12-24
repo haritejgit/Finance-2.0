@@ -213,7 +213,16 @@ export default function VillageCustomersPage() {
     const totalWeekly = filtered.reduce((s, r) => s + r.weeklyTarget, 0);
     const totalDue = filtered.reduce((s, r) => s + r.dueAmount, 0);
 
-    return { filtered, totalBalance, totalWeekly, totalDue };
+    const activeRows = allRows.filter((r) => r.customer.active && r.state !== "closed");
+    const routeStats = {
+      total: activeRows.length,
+      todayPaid: activeRows.filter((r) => r.state === "paid").length,
+      newThisWeek: activeRows.filter((r) => r.isNew).length,
+      dues: activeRows.filter((r) => r.state === "overdue").length,
+      remaining: activeRows.filter((r) => r.state === "pending" || r.state === "overdue").length,
+    };
+
+    return { filtered, totalBalance, totalWeekly, totalDue, routeStats };
   }, [workspace, village, search, filter]);
 
   if (!workspace) return null;
@@ -547,283 +556,411 @@ export default function VillageCustomersPage() {
     { id: "closed", label: t("filterClosed") },
   ];
 
+  const activeFilterLabel = filterChips.find((c) => c.id === filter)?.label ?? "All";
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/routes"
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 hover:bg-[var(--surface-muted)]"
-            aria-label={t("back")}
-          >
-            <ArrowLeft className="h-4.5 w-4.5" />
-          </Link>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">{village.name}</h1>
-            <p className="text-sm text-[var(--text-muted)]">
-              {village.dayOfWeek} · {t(village.shift === "Morning" ? "morning" : "evening")}
-            </p>
+    <div className="space-y-3.5">
+      {/* Reference Navy Brand Route Header (#12294A) */}
+      <div className="rounded-2xl bg-[#12294A] px-4 py-4 text-white shadow-sm sm:px-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Link
+              href="/routes"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E3A63] text-[#D4AF6A] transition-colors hover:bg-[#274a7d]"
+              aria-label={t("back")}
+            >
+              <ArrowLeft className="h-4.5 w-4.5" />
+            </Link>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate text-lg font-extrabold tracking-tight text-white sm:text-xl">
+                  {village.name}
+                </h1>
+                <span className="shrink-0 rounded bg-[#1E3A63] px-1.5 py-0.5 text-[10px] font-black text-[#D4AF6A]">
+                  v2
+                </span>
+              </div>
+              <p className="truncate text-xs text-[#9FB2C9]">
+                {derived.filtered.length} customer{derived.filtered.length !== 1 ? "s" : ""} · {village.dayOfWeek} ·{" "}
+                {t(village.shift === "Morning" ? "morning" : "evening")}
+              </p>
+            </div>
           </div>
+
+          {isOwner && (
+            <Button
+              size="sm"
+              onClick={openAddModal}
+              className="shrink-0 rounded-xl bg-[#D4AF6A] font-bold text-[#12294A] hover:bg-[#c8a059]"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">{t("addCustomer")}</span>
+              <span className="sm:hidden">Add</span>
+            </Button>
+          )}
         </div>
 
-        {isOwner && (
-          <Button variant="cash" onClick={openAddModal}>
-            <Plus className="h-4 w-4" />
-            {t("addCustomer")}
-          </Button>
-        )}
-      </div>
-
-      {/* Search + Stats + Filters */}
-      <Card className="space-y-3 p-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-[var(--text-muted)]" />
+        {/* Search Input Inside Navy Header */}
+        <div className="relative mt-3.5">
+          <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-white/65" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, phone, Aadhaar, #book no.…"
-            className={`${inputClass} pl-10`}
+            placeholder="Search by name, mobile, book no..."
+            className="min-h-[42px] w-full rounded-xl bg-[#1E3A63] py-2 pr-4 pl-10 text-[16px] text-white placeholder:text-white/60 outline-none focus:ring-2 focus:ring-[#D4AF6A]/60 sm:text-sm"
           />
         </div>
 
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-          {filterChips.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setFilter(chip.id)}
-              className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
-                filter === chip.id
-                  ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
-                  : "bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]"
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
+        {/* Compact Filter Pills Row */}
+        <div className="no-scrollbar mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {filterChips.map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors ${
+                  active
+                    ? "bg-white text-[#12294A]"
+                    : "bg-[#1E3A63] text-[#C4D2E2] hover:text-white"
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        <div className="flex flex-wrap gap-4 border-t border-[var(--border)] pt-3 text-xs">
+      {/* 5-Card Compact Horizontal Route Summary Strip */}
+      <div className="no-scrollbar grid grid-flow-col auto-cols-[minmax(84px,1fr)] gap-2 overflow-x-auto sm:grid-flow-row sm:grid-cols-5">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-center">
+          <div className="text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]">
+            Total Cust.
+          </div>
+          <div className="tabular-nums mt-0.5 text-base font-black">{derived.routeStats.total}</div>
+        </div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-center">
+          <div className="text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]">
+            New Week
+          </div>
+          <div className="tabular-nums mt-0.5 text-base font-black text-amber-700 dark:text-amber-300">
+            {derived.routeStats.newThisWeek}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-center">
+          <div className="text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]">
+            Paid
+          </div>
+          <div className="tabular-nums mt-0.5 text-base font-black text-[#1E7A4C] dark:text-emerald-400">
+            {derived.routeStats.todayPaid}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-center">
+          <div className="text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]">
+            Total Dues
+          </div>
+          <div className="tabular-nums mt-0.5 text-base font-black text-[#B03A3A] dark:text-red-400">
+            {derived.routeStats.dues}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2.5 text-center">
+          <div className="text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]">
+            Remaining
+          </div>
+          <div className="tabular-nums mt-0.5 text-base font-black text-[#9A6B1E] dark:text-amber-300">
+            {derived.routeStats.remaining}
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Color Legend + Filtered Financial Totals */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] font-bold">
+        <div className="flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-xs border border-[#1E7A4C] bg-[#E4F3EA]" />
+            Paid
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-xs border border-[#B03A3A] bg-[#FBEAEA]" />
+            Due
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-xs border border-[#D4AF6A] bg-[#FCF2E3]" />
+            New
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-xs border border-[#CBD5E1] bg-white dark:bg-slate-800" />
+            Regular ({activeFilterLabel})
+          </span>
+        </div>
+        <div className="tabular-nums flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
           <span>
-            <span className="text-[var(--text-muted)]">Count: </span>
-            <strong>{derived.filtered.length}</strong>
+            Bal: <strong className="text-[var(--text)]">{formatINR(derived.totalBalance)}</strong>
           </span>
-          <span className="tabular-nums">
-            <span className="text-[var(--text-muted)]">Balance: </span>
-            <strong>{formatINR(derived.totalBalance)}</strong>
+          <span>
+            Wk: <strong className="text-[var(--text)]">{formatINR(derived.totalWeekly)}</strong>
           </span>
-          <span className="tabular-nums">
-            <span className="text-[var(--text-muted)]">Weekly target: </span>
-            <strong>{formatINR(derived.totalWeekly)}</strong>
-          </span>
-          {derived.totalDue > 0 && (
-            <span className="tabular-nums text-red-600 dark:text-red-400">
-              <span>Due est.: </span>
-              <strong>{formatINR(derived.totalDue)}</strong>
-            </span>
-          )}
         </div>
-      </Card>
+      </div>
 
-      {/* Customer Cards */}
+      {/* Compact 3-Column Customer List Matching Reference App */}
       {derived.filtered.length === 0 ? (
         <Card className="p-8 text-center text-sm text-[var(--text-muted)]">
           {t("noCustomersFound")}
         </Card>
       ) : (
-        <div className="space-y-3">
-          {derived.filtered.map(({ customer, activeLoan, balance, weeklyTarget, paidThisWeek, state, dueCount }) => {
+        <div className="space-y-2">
+          {derived.filtered.map(({ customer, activeLoan, balance, weeklyTarget, paidThisWeek, state, dueCount, isNew }) => {
             const waPhone = normalizeIndianPhoneForWhatsApp(customer.phone);
             const isPaidOff = !activeLoan || balance <= 0;
             const hasCoords = customer.latitude !== null && customer.longitude !== null;
 
-            return (
-              <Card key={customer.id} className="p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <Link href={`/customers/${customer.id}`} className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-lg bg-[var(--surface-muted)] px-2 py-0.5 font-mono text-xs font-semibold">
-                        {formatBookNumber(customer.numericalId, customer.id)}
-                      </span>
-                      <span className="truncate text-base font-semibold hover:text-blue-600 dark:hover:text-blue-400">
-                        {customer.name}
-                      </span>
-                      <Badge
-                        tone={
-                          state === "overdue"
-                            ? "due"
-                            : state === "paid"
-                              ? "positive"
-                              : state === "closed"
-                                ? "neutral"
-                                : "warning"
+            const tone =
+              !customer.active || state === "closed"
+                ? {
+                    card: "border-[#CBD5E1] border-l-[#6B7280] bg-slate-100/90 dark:border-slate-700 dark:border-l-slate-500 dark:bg-slate-900/80",
+                    badge: "bg-[#6B7280] text-white",
+                    divider: "bg-slate-300/70 dark:bg-slate-700",
+                    pill: null as string | null,
+                  }
+                : state === "paid"
+                  ? {
+                      card: "border-[#BFE0CC] border-l-[#1E7A4C] bg-[#E4F3EA] dark:border-emerald-800/70 dark:border-l-emerald-400 dark:bg-emerald-950/35",
+                      badge: "bg-[#1E7A4C] text-white",
+                      divider: "bg-[#CBE7D4] dark:bg-emerald-800/60",
+                      pill: "✓",
+                    }
+                  : state === "overdue"
+                    ? {
+                        card: "border-[#F0C7C7] border-l-[#B03A3A] bg-[#FBEAEA] dark:border-red-900/70 dark:border-l-red-400 dark:bg-red-950/35",
+                        badge: "bg-[#B03A3A] text-white",
+                        divider: "bg-[#F2D2D2] dark:bg-red-900/60",
+                        pill: "✗",
+                      }
+                    : isNew
+                      ? {
+                          card: "border-[#F0DBB0] border-l-[#D4AF6A] bg-[#FCF2E3] dark:border-amber-800/70 dark:border-l-amber-400 dark:bg-amber-950/30",
+                          badge: "bg-[#D4AF6A] text-[#12294A]",
+                          divider: "bg-[#F2E2BE] dark:bg-amber-800/60",
+                          pill: null,
                         }
+                      : {
+                          card: "border-[#E1E6ED] border-l-[#12294A] bg-[var(--surface)] dark:border-slate-700 dark:border-l-blue-400",
+                          badge: "bg-[#12294A] text-white dark:bg-blue-600",
+                          divider: "bg-[var(--border)]",
+                          pill: null,
+                        };
+
+            return (
+              <div
+                key={customer.id}
+                className={`flex items-stretch gap-2.5 rounded-xl border border-l-[3px] px-2.5 py-2 transition-colors ${tone.card}`}
+              >
+                {/* Column 1: Compact Book ID Badge + C/O */}
+                <Link
+                  href={`/customers/${customer.id}`}
+                  className="flex w-13 shrink-0 flex-col items-center justify-center text-center"
+                >
+                  <span
+                    className={`flex h-9 w-11 items-center justify-center rounded-lg font-mono text-xs font-black ${tone.badge}`}
+                  >
+                    {customer.numericalId !== null && customer.numericalId !== undefined
+                      ? customer.numericalId
+                      : formatBookNumber(customer.numericalId, customer.id)}
+                  </span>
+                  {customer.coBorrowerName && (
+                    <span className="mt-1 line-clamp-2 w-full text-[9px] font-extrabold leading-tight text-[var(--text-muted)]">
+                      {customer.coBorrowerName}
+                    </span>
+                  )}
+                </Link>
+
+                {/* Column 2: Core Customer Details, Phone + UPI QR, Balance, Location Pill */}
+                <div className="min-w-0 flex-1 space-y-0.5 py-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <Link
+                      href={`/customers/${customer.id}`}
+                      className="min-w-0 flex-1 truncate text-sm font-black text-[#12294A] hover:underline dark:text-slate-100"
+                    >
+                      {customer.name}
+                    </Link>
+                    {tone.pill && (
+                      <span
+                        className={`inline-flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${tone.badge}`}
+                        title={state === "overdue" ? `Overdue (${dueCount})` : "Paid"}
                       >
-                        {state === "overdue" ? `due (${dueCount})` : state}
-                      </Badge>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                      {customer.idDocSubmitted && <Badge tone="positive">ID</Badge>}
-                      {customer.photoSubmitted && <Badge tone="positive">Photo</Badge>}
-                      {customer.chequeSubmitted && <Badge tone="positive">Cheque</Badge>}
-                      {!customer.idDocSubmitted && <Badge tone="neutral">No ID</Badge>}
-                    </div>
-                  </Link>
-
-                  <div className="shrink-0 text-right">
-                    <div className="text-xs text-[var(--text-muted)]">{t("balance")}</div>
-                    <div className="tabular-nums text-lg font-bold">{formatINR(balance)}</div>
-                    {weeklyTarget > 0 && (
-                      <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                        Wk: {formatINR(weeklyTarget)}
-                      </div>
+                        {tone.pill}
+                      </span>
+                    )}
+                    {state === "overdue" && dueCount > 1 && (
+                      <span className="shrink-0 rounded bg-[#B03A3A] px-1 py-0.5 text-[9px] font-black text-white">
+                        {dueCount}d
+                      </span>
                     )}
                   </div>
-                </div>
 
-                {/* Quick Call / WhatsApp / UPI QR / Inline Location Pill */}
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {customer.phone && (
-                    <a
-                      href={`tel:${customer.phone.replace(/\D/g, "")}`}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--surface-muted)]"
-                    >
-                      <Phone className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      {customer.phone}
-                    </a>
-                  )}
-                  {waPhone && (
-                    <a
-                      href={`https://wa.me/${waPhone}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      {t("whatsapp")}
-                    </a>
-                  )}
-                  {activeLoan && balance > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setQrTarget({ customer, loan: activeLoan })}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300"
-                    >
-                      <QrCode className="h-3.5 w-3.5" />
-                      UPI QR
-                    </button>
+                  {/* Phone + Inline UPI QR Pill + WhatsApp */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                    {customer.phone ? (
+                      <a
+                        href={`tel:${customer.phone.replace(/\D/g, "")}`}
+                        className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-blue-600"
+                      >
+                        <Phone className="h-3 w-3" />
+                        {customer.phone}
+                      </a>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">—</span>
+                    )}
+                    {activeLoan && balance > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setQrTarget({ customer, loan: activeLoan })}
+                        className="inline-flex items-center gap-1 rounded bg-[#D4AF6A]/25 px-1.5 py-0.5 text-[10px] font-black text-[#9A6B1E] hover:bg-[#D4AF6A]/40 dark:text-amber-300"
+                      >
+                        <QrCode className="h-2.5 w-2.5" />
+                        UPI QR
+                      </button>
+                    )}
+                    {waPhone && (
+                      <a
+                        href={`https://wa.me/${waPhone}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="WhatsApp"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Balance + Weekly + Missing Doc Mini Icons */}
+                  {activeLoan && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="tabular-nums font-black text-[#12294A] dark:text-slate-100">
+                        {formatINR(balance)}
+                      </span>
+                      {balance > 0 && weeklyTarget > 0 && (
+                        <span className="tabular-nums text-[11px] font-semibold text-[var(--text-muted)]">
+                          ({Math.round(weeklyTarget)}/-)
+                        </span>
+                      )}
+                      {(!customer.idDocSubmitted || !customer.photoSubmitted || (customer.chequeRequired && !customer.chequeSubmitted)) && (
+                        <span className="inline-flex items-center gap-1">
+                          {!customer.idDocSubmitted && (
+                            <span className="rounded border border-red-300 bg-white px-1 text-[9px] font-bold text-red-600 dark:border-red-800 dark:bg-slate-900 dark:text-red-400">
+                              No ID
+                            </span>
+                          )}
+                          {!customer.photoSubmitted && (
+                            <span className="rounded border border-slate-300 bg-white px-1 text-[9px] font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                              No Photo
+                            </span>
+                          )}
+                          {customer.chequeRequired && !customer.chequeSubmitted && (
+                            <span className="rounded border border-amber-300 bg-white px-1 text-[9px] font-bold text-amber-700 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-300">
+                              Cheque
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
                   )}
 
-                  {/* Inline Location Pill: opens Maps if saved, or captures GPS right here if missing */}
-                  {hasCoords ? (
-                    <a
-                      href={`https://www.google.com/maps/dir/?api=1&destination=${customer.latitude},${customer.longitude}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-300/70 bg-amber-50/70 px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200"
-                    >
-                      <Navigation className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                      <span className="max-w-[160px] truncate">{customer.locationDesc || "Directions"}</span>
-                    </a>
-                  ) : (
-                    isOwner && (
+                  {/* Compact Location Pill (Navy when saved, White/Outline to capture GPS) */}
+                  <div className="pt-0.5">
+                    {hasCoords ? (
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${customer.latitude},${customer.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-full items-center gap-1 rounded-md bg-[#12294A] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#1E3A63]"
+                      >
+                        <Navigation className="h-2.5 w-2.5 shrink-0 text-[#D4AF6A]" />
+                        <span className="truncate">{customer.locationDesc || "Directions"}</span>
+                      </a>
+                    ) : isOwner ? (
                       <button
                         type="button"
                         disabled={updatingLocId === customer.id}
                         onClick={() => void saveQuickLocationForCustomer(customer)}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] hover:border-blue-400 hover:text-[var(--text)]"
+                        className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)] hover:border-blue-400 hover:text-[var(--text)]"
                       >
-                        <MapPin className="h-3.5 w-3.5" />
-                        <span className="max-w-[160px] truncate">
+                        <MapPin className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">
                           {updatingLocId === customer.id
                             ? "Saving GPS…"
-                            : customer.locationDesc || "Tap to save GPS"}
+                            : customer.locationDesc || "Save GPS"}
                         </span>
                       </button>
-                    )
-                  )}
+                    ) : customer.locationDesc ? (
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+                        <MapPin className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{customer.locationDesc}</span>
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
-                {/* Action Buttons */}
+                {/* Vertical Divider */}
+                {isOwner && <div className={`my-0.5 w-px shrink-0 ${tone.divider}`} />}
+
+                {/* Column 3: Compact Stacked Thumb Actions (Pay + DUE / Renew / Reopen) */}
                 {isOwner && (
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
+                  <div className="flex w-[68px] shrink-0 flex-col items-stretch justify-center gap-1.5 sm:w-[88px]">
                     {!customer.active ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
+                      <button
+                        type="button"
                         disabled={submitting}
                         onClick={() => handleCloseOrReopen(customer, true)}
+                        className="min-h-[34px] rounded-full bg-emerald-600 px-2 py-1 text-[11px] font-black text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
                         {t("reopen")}
-                      </Button>
+                      </button>
                     ) : isPaidOff ? (
                       <>
-                        <Button
-                          variant="secondary"
-                          size="sm"
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/customers/${customer.id}?renew=1`)}
+                          className="min-h-[32px] rounded-full bg-[#1565C0] px-2 py-1 text-[11px] font-black text-white hover:bg-blue-700"
+                        >
+                          {t("renew")}
+                        </button>
+                        <button
+                          type="button"
                           disabled={submitting}
                           onClick={() => handleCloseOrReopen(customer, false)}
+                          className="min-h-[28px] rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
                         >
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                           {t("close")}
-                        </Button>
-                        <Button
-                          variant="cash"
-                          size="sm"
-                          className="flex-1"
-                          onClick={() => router.push(`/customers/${customer.id}?renew=1`)}
-                        >
-                          <Repeat className="h-4 w-4" />
-                          {t("renew")}
-                        </Button>
+                        </button>
                       </>
                     ) : (
                       <>
-                        <Button
-                          variant="cash"
-                          size="sm"
-                          className="flex-1"
+                        <button
+                          type="button"
                           onClick={() => openPaymentSheet(customer, activeLoan, "CASH", paidThisWeek)}
+                          className="min-h-[32px] rounded-full bg-[#1E7A4C] px-2 py-1 text-xs font-black text-white shadow-xs hover:bg-emerald-700 active:scale-[0.98]"
                         >
-                          <Banknote className="h-4 w-4" />
-                          {t("cash")}
-                        </Button>
-                        <Button
-                          variant="phonepe"
-                          size="sm"
-                          className="flex-1"
-                          onClick={() => openPaymentSheet(customer, activeLoan, "PHONE", paidThisWeek)}
-                        >
-                          <Smartphone className="h-4 w-4" />
-                          {t("phonepe")}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/30"
+                          Pay
+                        </button>
+                        <button
+                          type="button"
                           disabled={submitting}
                           onClick={() => handleMarkDue(customer, activeLoan)}
+                          className="min-h-[30px] rounded-full bg-[#B03A3A] px-2 py-1 text-[11px] font-black text-white hover:bg-red-700 disabled:opacity-50"
                         >
-                          <CalendarClock className="h-4 w-4" />
-                          {t("due")}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => router.push(`/customers/${customer.id}?renew=1`)}
-                          title="Renew loan"
-                        >
-                          <Repeat className="h-4 w-4 text-amber-600" />
-                          {t("renew")}
-                        </Button>
+                          DUE
+                        </button>
                       </>
                     )}
                   </div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>

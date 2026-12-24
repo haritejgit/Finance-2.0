@@ -698,8 +698,23 @@ function CustomerProfileContent() {
         ? "warning"
         : "due";
 
+  const docsComplete =
+    customer.idDocSubmitted &&
+    customer.photoSubmitted &&
+    (!customer.chequeRequired || customer.chequeSubmitted);
+
+  const initials =
+    customer.name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "CU";
+
+  const hasCoords = customer.latitude !== null && customer.longitude !== null;
+
   const renderPaymentRows = (rows: Payment[]) => (
-    <div className="mt-3 divide-y divide-[var(--border)]">
+    <div className="mt-3 space-y-2.5">
       {rows.map((p) => {
         const due = isDuePayment(p);
         const isClosure = p.paymentType === "RENEWAL_CLOSURE";
@@ -714,68 +729,93 @@ function CustomerProfileContent() {
               ? "PhonePe Payment"
               : "Cash Payment";
         const receiptUrl = !due ? buildReceiptWhatsAppUrl(p) : null;
+        const iconStyle = due
+          ? "bg-[#FEE2E2] text-[#B03A3A] dark:bg-red-950/60 dark:text-red-300"
+          : isClosure
+            ? "bg-[#FCF2E3] text-[#9A6B1E] dark:bg-amber-950/60 dark:text-amber-300"
+            : "bg-[#E4F3EA] text-[#1E7A4C] dark:bg-emerald-950/60 dark:text-emerald-300";
 
         return (
-          <div key={p.id} className="flex items-center justify-between gap-3 py-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{label}</span>
-                <Badge tone={due ? "due" : isClosure ? "phonepe" : isPhone ? "phonepe" : "cash"}>
-                  {due ? "DUE" : isPhone ? t("phonepe") : t("cash")}
-                </Badge>
+          <div
+            key={p.id}
+            className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconStyle}`}>
+                  {due ? (
+                    <X className="h-4 w-4" />
+                  ) : isClosure ? (
+                    <Repeat className="h-4 w-4" />
+                  ) : isPhone ? (
+                    <Smartphone className="h-4 w-4" />
+                  ) : (
+                    <Banknote className="h-4 w-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold">{label}</div>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    {formatShortDate(p.date)} · Wk {p.weekNumber}
+                    {p.notes && p.notes !== label ? ` · ${p.notes}` : ""}
+                  </div>
+                </div>
               </div>
-              <div className="mt-0.5 text-xs text-[var(--text-muted)]">
-                {formatShortDate(p.date)} · Wk {p.weekNumber}
-                {p.notes && p.notes !== label ? ` · ${p.notes}` : ""}
+
+              <div className="shrink-0 text-right">
+                {due ? (
+                  <span className="inline-block rounded-full bg-[#B03A3A] px-2.5 py-0.5 text-[10px] font-black text-white">
+                    DUE
+                  </span>
+                ) : (
+                  <span className="tabular-nums text-sm font-black text-[#1E7A4C] dark:text-emerald-400">
+                    +{formatINR(p.amount)}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`tabular-nums text-sm font-bold ${
-                  due ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"
-                }`}
-              >
-                {due ? "₹0" : formatINR(p.amount)}
-              </span>
-              {receiptUrl && (
-                <a
-                  href={receiptUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="no-print rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                  title="Share receipt on WhatsApp"
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                </a>
-              )}
-              {isOwner && (
-                <div className="no-print flex items-center">
-                  {!due && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingPayment(p);
-                        setEditPayAmount(String(p.amount));
-                        setEditPayDate(toDateInputValue(p.date));
-                        setEditPayMode(isPhone ? "PHONE" : "CASH");
-                        setEditPayNotes(p.notes);
-                      }}
-                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+            {(isOwner || receiptUrl) && (
+              <div className="no-print mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2">
+                {isOwner && !due && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPayment(p);
+                      setEditPayAmount(String(p.amount));
+                      setEditPayDate(toDateInputValue(p.date));
+                      setEditPayMode(isPhone ? "PHONE" : "CASH");
+                      setEditPayNotes(p.notes);
+                    }}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--surface-muted)]"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Edit
+                  </button>
+                )}
+                {isOwner && (
                   <button
                     type="button"
                     onClick={() => void handleDeletePayment(p)}
-                    className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-red-50 hover:text-red-600"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3 w-3" />
+                    Delete
                   </button>
-                </div>
-              )}
-            </div>
+                )}
+                {receiptUrl && (
+                  <a
+                    href={receiptUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    Share
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         );
       })}
@@ -783,329 +823,168 @@ function CustomerProfileContent() {
   );
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link
-            href={village ? `/villages/${village.id}` : "/routes"}
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 hover:bg-[var(--surface-muted)]"
-          >
-            <ArrowLeft className="h-4.5 w-4.5" />
-          </Link>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-lg bg-[var(--surface-muted)] px-2 py-0.5 font-mono text-xs font-semibold">
-                {formatBookNumber(customer.numericalId, customer.id)}
-              </span>
-              <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{customer.name}</h1>
-              <Badge tone={customer.active ? "positive" : "neutral"}>
-                {customer.active ? "Active" : "Closed"}
-              </Badge>
-            </div>
-            <p className="text-sm text-[var(--text-muted)]">{village?.name ?? "—"}</p>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {/* Top Bar Navigation */}
+      <div className="no-print flex items-center justify-between gap-2">
+        <Link
+          href={village ? `/villages/${village.id}` : "/routes"}
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-semibold hover:bg-[var(--surface-muted)]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>{village?.name ?? t("back")}</span>
+        </Link>
 
-        <div className="flex flex-wrap gap-2">
-          {selectedLoan && selectedLoan.balance > 0 && (
-            <Button variant="secondary" size="sm" onClick={() => setQrOpen(true)}>
-              <QrCode className="h-4 w-4 text-amber-600" />
-              UPI QR
-            </Button>
-          )}
-          {waPhone && (
-            <Button variant="secondary" size="sm" onClick={() => setShareMenuOpen(true)}>
-              <MessageCircle className="h-4 w-4 text-emerald-600" />
-              WhatsApp
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              if (!openCustomerLedgerPrint(customer, selectedLoan, payments)) {
-                window.print();
-              }
-            }}
-          >
-            <Printer className="h-4 w-4" />
-            {t("printShare")}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => void loadCustomer()}>
+        <div className="flex items-center gap-2">
+          <Badge tone={customer.active ? "positive" : "neutral"}>
+            {customer.active ? "Active" : "Closed"}
+          </Badge>
+          <Button variant="secondary" size="sm" onClick={() => void loadCustomer()} aria-label="Refresh">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>
       </div>
 
-      {/* Identity & Credit Score Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="space-y-3 p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--text-muted)]">Identity & Contact</h2>
-            {isOwner && (
-              <div className="no-print flex flex-wrap gap-1.5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setEditBookNo(customer.numericalId ? String(customer.numericalId) : "");
-                    setEditName(customer.name);
-                    setEditPhone(customer.phone);
-                    setEditAltPhone(customer.altPhone);
-                    setEditAadhaar("");
-                    setEditCoName(customer.coBorrowerName);
-                    setEditCoId(customer.coBorrowerId !== null ? String(customer.coBorrowerId) : "");
-                    setEditLoc(customer.locationDesc);
-                    setEditLat(customer.latitude !== null ? String(customer.latitude) : "");
-                    setEditLng(customer.longitude !== null ? String(customer.longitude) : "");
-                    setEditGpsStatus("");
-                    setEditIdDoc(customer.idDocSubmitted);
-                    setEditPhotoDoc(customer.photoSubmitted);
-                    setEditChequeDoc(customer.chequeSubmitted);
-                    setEditPrincipal(selectedLoan ? String(selectedLoan.principal) : "");
-                    setEditLoanDate(selectedLoan ? toDateInputValue(selectedLoan.startDate) : "");
-                    setEditLoanMode(selectedLoan?.disbursementMode ?? "CASH");
-                    setEditOpen(true);
-                  }}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  {t("edit")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    const other = villages.find((v) => v.id !== customer.villageId);
-                    setMoveVillageId(other?.id ?? "");
-                    setMoveOpen(true);
-                  }}
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  {t("move")}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={handleToggleActive}>
-                  {customer.active ? t("close") : t("reopen")}
-                </Button>
-                <Button variant="ghost" size="sm" className="text-red-600" onClick={handleDeleteCustomer}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
+      {/* Reference Navy Hero Profile Card (#12294A) */}
+      <div className="rounded-2xl bg-[#12294A] p-4 text-white shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#1E3A63] text-base font-black text-[#D4AF6A]">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-black tracking-tight text-white sm:text-xl">
+                {customer.name}
+              </h1>
+              <p className="truncate text-xs font-semibold text-[#C4D2E2]">
+                Book no. {formatBookNumber(customer.numericalId, customer.id)}
+                {customer.coBorrowerName ? ` | C/O ${customer.coBorrowerName}` : ""}
+                {customer.coBorrowerId !== null ? ` (#${customer.coBorrowerId})` : ""}
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-black ${
+              docsComplete ? "bg-[#E4F3EA] text-[#1E7A4C]" : "bg-[#FCF2E3] text-[#9A6B1E]"
+            }`}
+          >
+            {docsComplete ? "Docs complete" : "Docs pending"}
+          </span>
+        </div>
+
+        <div className="mt-4 space-y-1.5 text-xs text-[#C4D2E2] sm:grid sm:grid-cols-2 sm:gap-2 sm:space-y-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Phone className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]" />
+            <a href={`tel:${customer.phone}`} className="font-semibold text-white hover:underline">
+              {customer.phone || "—"}
+            </a>
+            {customer.altPhone && (
+              <a href={`tel:${customer.altPhone}`} className="text-[#9FB2C9] hover:underline">
+                · Alt: {customer.altPhone}
+              </a>
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("phone")}</div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                <a href={`tel:${customer.phone}`} className="inline-flex items-center gap-1 font-medium text-blue-600">
-                  <Phone className="h-3.5 w-3.5" />
-                  {customer.phone}
-                </a>
-                {customer.altPhone && (
-                  <a href={`tel:${customer.altPhone}`} className="text-xs text-[var(--text-muted)] hover:underline">
-                    Alt: {customer.altPhone}
-                  </a>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">Aadhaar</div>
-              <div className="mt-0.5 flex items-center gap-2 font-mono">
-                <span>{customer.aadhaar || "—"}</span>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("coBorrowerName")}</div>
-              <div className="mt-0.5 font-medium">
-                {customer.coBorrowerName || "—"}
-                {customer.coBorrowerId !== null ? ` (#${customer.coBorrowerId})` : ""}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("locationDesc")}</div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                <span>{customer.locationDesc || "—"}</span>
-                {customer.latitude !== null && customer.longitude !== null && (
-                  <a
-                    href={`https://www.google.com/maps/dir/?api=1&destination=${customer.latitude},${customer.longitude}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300"
-                  >
-                    <Navigation className="h-3.5 w-3.5" />
-                    {t("directions")}
-                  </a>
-                )}
-              </div>
-            </div>
+          <div className="flex items-center gap-2 font-mono">
+            <span className="text-[#D4AF6A]">ID</span>
+            <span>{customer.aadhaar ? `Aadhaar ${customer.aadhaar}` : "Aadhaar not set"}</span>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Badge tone={customer.idDocSubmitted ? "positive" : "neutral"}>ID {customer.idDocSubmitted ? "✓" : "✗"}</Badge>
-            <Badge tone={customer.photoSubmitted ? "positive" : "neutral"}>Photo {customer.photoSubmitted ? "✓" : "✗"}</Badge>
-            <Badge tone={customer.chequeSubmitted ? "positive" : "neutral"}>Cheque {customer.chequeSubmitted ? "✓" : "✗"}</Badge>
+          {(customer.locationDesc || hasCoords) && (
+            <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]" />
+              <span>{customer.locationDesc || "Saved GPS coordinates"}</span>
+              {hasCoords && (
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${customer.latitude},${customer.longitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#1E3A63] px-2 py-0.5 text-[11px] font-bold text-[#D4AF6A] hover:bg-[#274a7d]"
+                >
+                  <Navigation className="h-3 w-3" />
+                  {t("directions")}
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Reference 2-Column Stats Row: CIBIL SCORE | CURRENT BALANCE */}
+      <div className="grid grid-cols-2 gap-3">
+        <Card className="p-3.5 sm:p-4">
+          <div className="text-[10px] font-black uppercase tracking-wider text-[var(--text-muted)]">
+            CIBIL Score
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-2">
+            <span className="tabular-nums text-2xl font-black sm:text-3xl">{creditScore.score}</span>
+            <Badge tone={scoreTone}>{creditScore.band}</Badge>
           </div>
         </Card>
 
-        {/* Credit Score + Smart Loan Recommendation */}
-        <Card className="flex flex-col justify-between p-4">
-          <div>
-            <div className="text-xs font-medium text-[var(--text-muted)]">{t("creditScore")}</div>
-            <div className="mt-2 flex items-baseline gap-2.5">
-              <span className="tabular-nums text-4xl font-extrabold">{creditScore.score}</span>
-              <Badge tone={scoreTone}>{creditScore.band}</Badge>
-            </div>
-            <p className="mt-2 text-xs text-[var(--text-muted)]">{creditScore.summary}</p>
+        <Card className="p-3.5 sm:p-4">
+          <div className="text-[10px] font-black uppercase tracking-wider text-[var(--text-muted)]">
+            Current Balance
           </div>
-
-          <div
-            onClick={handleRecommendationTap}
-            className="no-print mt-4 cursor-pointer select-none rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3 py-2.5 dark:border-emerald-900/40 dark:bg-emerald-950/20"
-            title={t("tapTip")}
-          >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{t("customRecommendation")} · {t("tapTip")}</span>
-            </div>
-            <div className="tabular-nums mt-0.5 text-lg font-extrabold">{formatINR(recommendationDisplay)}</div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              {customer.customRecommendedAmount ? "Custom owner amount" : smartReason}
-            </div>
+          <div className="tabular-nums mt-1 text-2xl font-black text-blue-600 dark:text-blue-400 sm:text-3xl">
+            {formatINR(selectedLoan?.balance ?? 0)}
           </div>
         </Card>
       </div>
 
-      {/* Selected Loan Summary + Repayment Progress */}
+      {/* Repayment Progress + Disbursement Meta */}
       {selectedLoan && feeInfo && (
-        <Card className="space-y-4 p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold">Loan summary</h2>
-              <Badge tone={selectedLoan.status === "ACTIVE" ? "positive" : selectedLoan.status === "RENEWED" ? "phonepe" : "neutral"}>
-                {selectedLoan.status}
-              </Badge>
-              <Badge tone={selectedLoan.disbursementMode === "PHONE" ? "phonepe" : "cash"}>
-                {selectedLoan.disbursementMode === "PHONE" ? t("phonepe") : t("cash")}
-              </Badge>
-            </div>
-            <span className="text-xs text-[var(--text-muted)]">
-              Started {formatShortDate(selectedLoan.startDate)}
+        <Card className="space-y-3 p-4">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[var(--text-muted)]">
+              {formatINR(repaymentPaid)} paid of {formatINR(selectedLoan.totalPayable)}
+            </span>
+            <span className="tabular-nums font-black text-[#12294A] dark:text-[#D4AF6A]">
+              {repaymentPercent.toFixed(0)}%
             </span>
           </div>
-
-          {/* Repayment Progress Bar */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[var(--text-muted)]">
-                {formatINR(repaymentPaid)} paid of {formatINR(selectedLoan.totalPayable)}
-              </span>
-              <span className="tabular-nums font-bold">{repaymentPercent.toFixed(0)}%</span>
-            </div>
-            <div className="h-2.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
-              <div
-                className="h-full rounded-full bg-amber-500 transition-all"
-                style={{ width: `${repaymentPercent}%` }}
-              />
-            </div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+            <div
+              className="h-full rounded-full bg-[#D4AF6A] transition-all"
+              style={{ width: `${repaymentPercent}%` }}
+            />
           </div>
-
-          <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("principal")}</div>
-              <div className="tabular-nums font-semibold">{formatINR(selectedLoan.principal)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("interest20")}</div>
-              <div className="tabular-nums font-semibold">{formatINR(selectedLoan.interest)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("totalPayable")}</div>
-              <div className="tabular-nums font-semibold">{formatINR(selectedLoan.totalPayable)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">Fee / {t("cashToHand")}</div>
-              <div className="tabular-nums font-semibold">
-                {formatINR(feeInfo.fee)} / {formatINR(feeInfo.netDisbursement)}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("weeklyTarget")}</div>
-              <div className="tabular-nums font-semibold">{formatINR(weeklyTarget)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[var(--text-muted)]">{t("balance")}</div>
-              <div className="tabular-nums text-lg font-extrabold text-blue-600 dark:text-blue-400">
-                {formatINR(selectedLoan.balance)}
-              </div>
-            </div>
-          </div>
-
-          {isOwner && selectedLoan.status !== "RENEWED" && (
-            <div className="no-print flex flex-wrap gap-2 border-t border-[var(--border)] pt-4">
-              {selectedLoan.status === "ACTIVE" && selectedLoan.balance > 0 && (
-                <>
-                  <Button
-                    variant="cash"
-                    size="sm"
-                    onClick={() => {
-                      setPayMode("CASH");
-                      setPayAmount(String(weeklyTarget));
-                      setPayDate(toDateInputValue(Date.now()));
-                      setPayNotes("");
-                      setPayOpen(true);
-                    }}
-                  >
-                    <Banknote className="h-4 w-4" />
-                    {t("cash")}
-                  </Button>
-                  <Button
-                    variant="phonepe"
-                    size="sm"
-                    onClick={() => {
-                      setPayMode("PHONE");
-                      setPayAmount(String(weeklyTarget));
-                      setPayDate(toDateInputValue(Date.now()));
-                      setPayNotes("");
-                      setPayOpen(true);
-                    }}
-                  >
-                    <Smartphone className="h-4 w-4" />
-                    {t("phonepe")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="border-red-200 text-red-600 dark:border-red-900/50 dark:text-red-400"
-                    disabled={submitting}
-                    onClick={handleMarkDue}
-                  >
-                    <CalendarClock className="h-4 w-4" />
-                    {t("markDue")}
-                  </Button>
-                </>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              {selectedLoan.disbursementMode === "PHONE" ? (
+                <Smartphone className="h-3.5 w-3.5 text-violet-600" />
+              ) : (
+                <Banknote className="h-3.5 w-3.5 text-blue-600" />
               )}
-              <Button variant="primary" size="sm" onClick={openRenew}>
-                <Repeat className="h-4 w-4" />
-                {t("renew")}
-              </Button>
-            </div>
-          )}
+              Disbursed via {selectedLoan.disbursementMode === "PHONE" ? "PhonePe" : "Cash"} · {formatINR(selectedLoan.principal)} (In hand: {formatINR(feeInfo.netDisbursement)})
+            </span>
+            <span>Taken {formatShortDate(selectedLoan.startDate)}</span>
+          </div>
         </Card>
       )}
 
       {/* Payment Timeline (W1..Wn) */}
       {selectedLoan && timelineAndSplit.timeline.length > 0 && (
-        <Card className="p-4 sm:p-5">
+        <Card className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">Payment timeline</h2>
-            <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
-              <span>{timelineAndSplit.timeline.filter((w) => w.status === "paid").length} paid</span>
-              <span>{timelineAndSplit.timeline.filter((w) => w.status === "overdue").length} due</span>
-              <span>{timelineAndSplit.timeline.filter((w) => w.status === "upcoming").length} upcoming</span>
+            <div>
+              <h2 className="text-sm font-bold">Payment Timeline</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                {timelineAndSplit.timeline.filter((w) => w.status === "paid").length} paid ·{" "}
+                {timelineAndSplit.timeline.filter((w) => w.status === "overdue").length} due ·{" "}
+                {timelineAndSplit.timeline.filter((w) => w.status === "upcoming").length} upcoming
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 text-[11px] font-semibold text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#1E7A4C]" /> Paid
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#B03A3A]" /> Due
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#9AA6B2]" /> Pending
+              </span>
             </div>
           </div>
 
@@ -1124,9 +1003,9 @@ function CustomerProfileContent() {
                   <span
                     className={`flex h-7 w-7 items-center justify-center rounded-full ${
                       week.status === "paid"
-                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        ? "bg-[#E4F3EA] text-[#1E7A4C] dark:bg-emerald-950/60 dark:text-emerald-300"
                         : week.status === "overdue"
-                          ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                          ? "bg-[#FEE2E2] text-[#B03A3A] dark:bg-red-950/60 dark:text-red-300"
                           : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
                     }`}
                   >
@@ -1138,7 +1017,7 @@ function CustomerProfileContent() {
                       <Clock className="h-3.5 w-3.5" />
                     )}
                   </span>
-                  <span className="text-[11px] font-semibold">W{week.index + 1}</span>
+                  <span className="text-[11px] font-bold">W{week.index + 1}</span>
                 </button>
               );
             })}
@@ -1158,35 +1037,224 @@ function CustomerProfileContent() {
         </Card>
       )}
 
+      {/* Primary Action Grid (Pay / Due / Renew / Close) */}
+      {isOwner && selectedLoan && selectedLoan.status !== "RENEWED" && (
+        <div className="no-print grid grid-cols-3 gap-2.5">
+          {selectedLoan.status === "ACTIVE" && selectedLoan.balance > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPayMode("CASH");
+                setPayAmount(String(weeklyTarget));
+                setPayDate(toDateInputValue(Date.now()));
+                setPayNotes("");
+                setPayOpen(true);
+              }}
+              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[#1E7A4C] px-3 py-2.5 text-sm font-black text-white shadow-xs hover:bg-emerald-700"
+            >
+              <Banknote className="h-4 w-4" />
+              Pay
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleToggleActive}
+              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-xs font-black hover:bg-[var(--surface-muted)]"
+            >
+              {customer.active ? "Close Acct" : t("reopen")}
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={submitting || selectedLoan.balance <= 0}
+            onClick={handleMarkDue}
+            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-[#FEE2E2] px-3 py-2.5 text-sm font-black text-[#B03A3A] hover:bg-red-200/70 disabled:opacity-45 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300"
+          >
+            <CalendarClock className="h-4 w-4" />
+            Due
+          </button>
+
+          <button
+            type="button"
+            onClick={openRenew}
+            className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-[#FCF2E3] px-3 py-2.5 text-sm font-black text-[#9A6B1E] hover:bg-amber-100 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-300"
+          >
+            <Repeat className="h-4 w-4" />
+            Renew
+          </button>
+        </div>
+      )}
+
+      {/* Compact Icon Toolbar (Edit, UPI QR, WhatsApp, Ledger, Map, Move, Delete) */}
+      <Card className="no-print p-2">
+        <div className="no-scrollbar flex items-center justify-around gap-1 overflow-x-auto">
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditBookNo(customer.numericalId ? String(customer.numericalId) : "");
+                setEditName(customer.name);
+                setEditPhone(customer.phone);
+                setEditAltPhone(customer.altPhone);
+                setEditAadhaar("");
+                setEditCoName(customer.coBorrowerName);
+                setEditCoId(customer.coBorrowerId !== null ? String(customer.coBorrowerId) : "");
+                setEditLoc(customer.locationDesc);
+                setEditLat(customer.latitude !== null ? String(customer.latitude) : "");
+                setEditLng(customer.longitude !== null ? String(customer.longitude) : "");
+                setEditGpsStatus("");
+                setEditIdDoc(customer.idDocSubmitted);
+                setEditPhotoDoc(customer.photoSubmitted);
+                setEditChequeDoc(customer.chequeSubmitted);
+                setEditPrincipal(selectedLoan ? String(selectedLoan.principal) : "");
+                setEditLoanDate(selectedLoan ? toDateInputValue(selectedLoan.startDate) : "");
+                setEditLoanMode(selectedLoan?.disbursementMode ?? "CASH");
+                setEditOpen(true);
+              }}
+              className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold hover:bg-[var(--surface-muted)]"
+            >
+              <Pencil className="h-4.5 w-4.5 text-blue-600 dark:text-blue-400" />
+              <span>Edit</span>
+            </button>
+          )}
+          {selectedLoan && selectedLoan.balance > 0 && (
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold hover:bg-[var(--surface-muted)]"
+            >
+              <QrCode className="h-4.5 w-4.5 text-[#1E7A4C] dark:text-emerald-400" />
+              <span>UPI QR</span>
+            </button>
+          )}
+          {waPhone && (
+            <button
+              type="button"
+              onClick={() => setShareMenuOpen(true)}
+              className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold hover:bg-[var(--surface-muted)]"
+            >
+              <MessageCircle className="h-4.5 w-4.5 text-emerald-600" />
+              <span>WhatsApp</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (!openCustomerLedgerPrint(customer, selectedLoan, payments)) {
+                window.print();
+              }
+            }}
+            className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold hover:bg-[var(--surface-muted)]"
+          >
+            <Printer className="h-4.5 w-4.5 text-blue-600 dark:text-blue-400" />
+            <span>Ledger</span>
+          </button>
+          <a
+            href={
+              hasCoords
+                ? `https://www.google.com/maps/dir/?api=1&destination=${customer.latitude},${customer.longitude}`
+                : undefined
+            }
+            target="_blank"
+            rel="noreferrer"
+            aria-disabled={!hasCoords}
+            className={`flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold ${
+              hasCoords ? "hover:bg-[var(--surface-muted)]" : "pointer-events-none opacity-40"
+            }`}
+          >
+            <Navigation className="h-4.5 w-4.5 text-teal-600 dark:text-teal-400" />
+            <span>Map</span>
+          </a>
+          {isOwner && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const other = villages.find((v) => v.id !== customer.villageId);
+                  setMoveVillageId(other?.id ?? "");
+                  setMoveOpen(true);
+                }}
+                className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold hover:bg-[var(--surface-muted)]"
+              >
+                <MapPin className="h-4.5 w-4.5 text-amber-600" />
+                <span>Move</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteCustomer}
+                className="flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="h-4.5 w-4.5" />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+        </div>
+      </Card>
+
       {/* Customer Analytics Summary */}
-      <Card className="p-4 sm:p-5">
+      <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">Customer analytics</h2>
+          <h2 className="text-sm font-bold">Customer Analytics</h2>
           <Badge tone={timelineAndSplit.dueCount === 0 ? "positive" : "warning"}>{timelineAndSplit.behavior}</Badge>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3">
-            <div className="text-xs text-[var(--text-muted)]">Total paid</div>
-            <div className="tabular-nums mt-0.5 font-bold">{formatINR(timelineAndSplit.totalPaid)}</div>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">{creditScore.summary}</p>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 text-sm sm:grid-cols-4">
+          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3 text-center">
+            <div className="tabular-nums font-black">{formatINR(timelineAndSplit.totalPaid)}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Total paid</div>
           </div>
-          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3">
-            <div className="text-xs text-[var(--text-muted)]">Avg payment</div>
-            <div className="tabular-nums mt-0.5 font-bold">{formatINR(Math.round(timelineAndSplit.avgPayment))}</div>
+          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3 text-center">
+            <div className="tabular-nums font-black">{formatINR(Math.round(timelineAndSplit.avgPayment))}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Avg payment</div>
           </div>
-          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3">
-            <div className="text-xs text-[var(--text-muted)]">Due marks</div>
-            <div className="tabular-nums mt-0.5 font-bold text-red-600 dark:text-red-400">{timelineAndSplit.dueCount}</div>
+          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3 text-center">
+            <div className="tabular-nums font-black text-red-600 dark:text-red-400">{timelineAndSplit.dueCount}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Due marks</div>
           </div>
-          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3">
-            <div className="text-xs text-[var(--text-muted)]">Last paid</div>
-            <div className="mt-0.5 font-bold">{timelineAndSplit.lastPayDate}</div>
+          <div className="rounded-xl bg-[var(--surface-muted)]/60 p-3 text-center">
+            <div className="font-black">{timelineAndSplit.lastPayDate}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Last paid</div>
           </div>
         </div>
       </Card>
 
-      {/* Current Loan Ledger */}
+      {/* Smart Loan Recommendation (Triple-tap owner override) */}
+      {selectedLoan && (
+        <div
+          onClick={handleRecommendationTap}
+          className="no-print cursor-pointer select-none rounded-2xl border border-emerald-200/80 bg-[#E4F3EA]/70 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/25"
+          title={t("tapTip")}
+        >
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#1E7A4C] dark:text-emerald-300">
+            <Sparkles className="h-4 w-4" />
+            <span>Smart Loan Recommendation</span>
+            <span className="ml-auto text-[10px] font-medium text-[var(--text-muted)]">{t("tapTip")}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-[var(--text-muted)]">Next Loan Eligible For</div>
+              <div className="tabular-nums text-2xl font-black text-[#12294A] dark:text-white">
+                {formatINR(recommendationDisplay)}
+              </div>
+            </div>
+            <Badge tone={creditScore.score >= 700 ? "positive" : "warning"}>
+              {customer.customRecommendedAmount ? "Custom owner amount" : smartReason}
+            </Badge>
+          </div>
+        </div>
+      )}
+
+      {/* Transaction History */}
       <Card className="p-4 sm:p-5">
-        <h2 className="text-base font-semibold">{t("ledger")}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold">Transaction History</h2>
+          <span className="text-xs text-[var(--text-muted)]">
+            {timelineAndSplit.currentLoanPayments.length} current
+          </span>
+        </div>
         {timelineAndSplit.currentLoanPayments.length === 0 ? (
           <p className="py-6 text-center text-sm text-[var(--text-muted)]">{t("nothingRecorded")}</p>
         ) : (
@@ -1198,7 +1266,7 @@ function CustomerProfileContent() {
             <button
               type="button"
               onClick={() => setShowPrevHistory((v) => !v)}
-              className="flex w-full items-center justify-between rounded-xl bg-[var(--surface-muted)] px-3.5 py-2.5 text-xs font-semibold"
+              className="flex w-full items-center justify-between rounded-xl bg-[var(--surface-muted)] px-3.5 py-2.5 text-xs font-bold"
             >
               <span>Previous loan history ({timelineAndSplit.previousLoanPayments.length} entries)</span>
               {showPrevHistory ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
